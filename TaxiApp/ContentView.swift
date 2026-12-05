@@ -32,6 +32,7 @@ struct ContentView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     .foregroundStyle(.primary)
+                    NavigationLink("UIKit lifecycle demo") { LifecycleScreen() }
 
                     // Book now / Schedule later
                     Picker("When", selection: $scheduleLater) {
