@@ -36,7 +36,9 @@ do {
     app.http.server.configuration.port = Environment.get("PORT").flatMap(Int.init) ?? 8099
 
     let store = Store()
-    try routes(app, store: store)
+    let accounts = Accounts()
+    let signer = Signer.fromEnvironment(logger: app.logger)
+    try routes(app, store: store, accounts: accounts, signer: signer)
 
     try await app.execute()
 } catch {

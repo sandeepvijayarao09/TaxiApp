@@ -48,6 +48,24 @@ actor Store {
         Array(rides.values).sorted { $0.requestedAt > $1.requestedAt }
     }
 
+    /// Every ride this account booked, newest first.
+    func rides(ownedBy accountID: String) -> [Ride] {
+        allRides().filter { $0.accountID == accountID }
+    }
+
+    /// A ride, but only if this account booked it.
+    ///
+    /// Someone else's ride is reported as missing rather than as forbidden.
+    /// A 403 would confirm that the id exists, which turns the endpoint into a
+    /// way to discover other people's rides one guess at a time; a 404 tells
+    /// the caller only what they already knew.
+    func ride(_ id: String, ownedBy accountID: String) throws -> Ride {
+        guard let ride = rides[id], ride.accountID == accountID else {
+            throw StoreError.rideNotFound(id)
+        }
+        return ride
+    }
+
     /// Creates a ride and, if a car is free, matches it in the same step.
     ///
     /// Matching here rather than in a background job keeps the client simple: one
@@ -71,9 +89,15 @@ actor Store {
         return ride
     }
 
-    /// Applies an event to a ride, releasing the car when the ride ends.
-    func apply(_ event: RideEvent, to rideID: String) throws -> Ride {
-        guard var ride = rides[rideID] else { throw StoreError.rideNotFound(rideID) }
+    /// Applies an event to a ride the given account booked.
+    ///
+    /// Ownership is checked here rather than in the route, so that there is no
+    /// way to reach the state machine without passing it. A check in a handler
+    /// is a check the next handler can forget.
+    func apply(_ event: RideEvent, to rideID: String, ownedBy accountID: String) throws -> Ride {
+        guard var ride = rides[rideID], ride.accountID == accountID else {
+            throw StoreError.rideNotFound(rideID)
+        }
         try ride.apply(event)
 
         if ride.state.isTerminal, let driverID = ride.driverID {

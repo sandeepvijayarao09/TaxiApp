@@ -54,6 +54,12 @@ final class Booking {
 
     // Owned by the dispatch server, not by this app. The app asks; the server
     // decides. `serverState` is the server's answer, never set locally.
+    /// What the server said this ride costs, in cents.
+    ///
+    /// Distinct from `selected?.price`, which is the app's own estimate shown
+    /// before anything was booked. This one is the number the rider is
+    /// actually charged, and it comes back signed.
+    var quotedFareCents: Int?
     var serverRideID: String?
     var serverDriver: ServerDriver?
     var serverState: ServerRideState?

@@ -14,6 +14,7 @@ import SwiftUI
 
 struct DriverSearchPage: View {
     @Environment(Booking.self) private var booking
+    @Environment(Session.self) private var session
     @Binding var path: [Route]
 
     /// Swapped for ``StubRideService`` in previews and tests.
@@ -110,15 +111,29 @@ struct DriverSearchPage: View {
                 vehicleClass: option.kind.rawValue
             )
 
+            // Two calls, and the order is the point. The server prices the
+            // journey and signs the price; only then is there something to
+            // book. The app's own `option.price` was always an estimate — it
+            // just used to be the estimate the rider was charged.
+            let quoted = try await service.quote(
+                QuoteRequest(
+                    pickup: ServerCoordinate(trip.start),
+                    dropoff: ServerCoordinate(trip.end),
+                    metres: trip.meters,
+                    seconds: trip.seconds,
+                    vehicleClass: option.kind.rawValue,
+                    riders: booking.riders
+                )
+            )
+            booking.quotedFareCents = quoted.fareCents
+
             let view = try await service.createRide(
                 CreateRide(
                     pickup: ServerCoordinate(trip.start),
                     dropoff: ServerCoordinate(trip.end),
                     pickupName: booking.start,
                     dropoffName: booking.destination,
-                    vehicleClass: option.kind.rawValue,
-                    riders: booking.riders,
-                    fareCents: Int((option.price * 100).rounded())
+                    quote: quoted.quote
                 )
             )
 
@@ -132,6 +147,12 @@ struct DriverSearchPage: View {
             }
             path.append(.driverComing)
 
+        } catch let error as RideServiceError where error.isUnauthorized {
+            // The stored token has expired or is signed by a key this server
+            // no longer has. Showing "unauthorized" on a dispatch screen asks
+            // the rider to solve a problem they cannot see; sending them to
+            // the login screen asks them to solve the one they can.
+            session.signOut()
         } catch {
             phase = .failed(error.localizedDescription)
         }
@@ -155,6 +176,7 @@ struct DriverSearchPage: View {
         DriverSearchPage(path: $path, service: StubRideService())
     }
     .environment(booking)
+    .environment(Session(token: "preview-token"))
 }
 
 #Preview("Server down") {
@@ -166,4 +188,5 @@ struct DriverSearchPage: View {
         DriverSearchPage(path: $path, service: StubRideService(failure: .offline))
     }
     .environment(booking)
+    .environment(Session(token: "preview-token"))
 }

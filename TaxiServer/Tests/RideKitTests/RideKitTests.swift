@@ -80,6 +80,7 @@ struct RideTests {
 
     private func newRide(_ vehicleClass: VehicleClass = .single) -> Ride {
         Ride(
+            accountID: "acct_test",
             pickup: Coordinate(latitude: 37.3297, longitude: -121.9024),
             dropoff: Coordinate(latitude: 37.3639, longitude: -121.9289),
             pickupName: "Diridon", dropoffName: "SJC",

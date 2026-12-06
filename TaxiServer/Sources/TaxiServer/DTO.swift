@@ -10,22 +10,65 @@ import Foundation
 import Vapor
 import RideKit
 
-extension Coordinate: @retroactive Content {}
-extension Driver: @retroactive Content {}
-extension Ride: @retroactive Content {}
-extension Availability: @retroactive Content {}
+extension Coordinate: Content {}
+extension Driver: Content {}
+extension Ride: Content {}
+extension Availability: Content {}
+
+// MARK: - Accounts
+
+/// `POST /v1/auth/register` and `POST /v1/auth/login`
+struct CredentialsRequest: Content {
+    let email: String
+    let password: String
+}
+
+/// What a successful register or login returns.
+///
+/// The password never comes back, and neither does the hash. The token is the
+/// only thing the client keeps.
+struct SessionResponse: Content {
+    let token: String
+    let expiresInSeconds: Int
+    let accountID: String
+    let email: String
+}
+
+// MARK: - Quotes
+
+/// `POST /v1/quotes`
+///
+/// The client sends the route because only the client has one: it is the side
+/// that talked to the directions API. It does not send a price.
+struct QuoteRequest: Content {
+    let pickup: Coordinate
+    let dropoff: Coordinate
+    let metres: Double
+    let seconds: Double
+    let vehicleClass: VehicleClass
+    let riders: Int
+}
+
+/// A price this server named, and the signed token that proves it did.
+struct QuoteResponse: Content {
+    let fareCents: Int
+    let quote: String
+    let expiresInSeconds: Int
+}
+
+// MARK: - Rides
 
 /// `POST /v1/rides`
+///
+/// No `fareCents`. The price, the vehicle class and the rider count are read
+/// out of the signed quote, which is the whole point: the client can choose
+/// which quote to redeem, and nothing about what it says.
 struct CreateRideRequest: Content {
     let pickup: Coordinate
     let dropoff: Coordinate
     let pickupName: String
     let dropoffName: String
-    let vehicleClass: VehicleClass
-    let riders: Int
-    /// Sent by the client, which computed it from the route it already has.
-    /// A real system prices on the server so the client cannot choose its fare.
-    let fareCents: Int
+    let quote: String
 }
 
 /// `POST /v1/rides/:id/events`

@@ -37,10 +37,13 @@ for the two halves.
 | Route geometry, drawn on the map | Minutes-until-pickup, fixed per ride class |
 | Turn-by-turn instructions (`MKRoute.steps`) | Driver names, plates and ratings |
 | Ride state transitions, server-side | Ride progress, on a timer rather than GPS |
-| Driver matching by distance | |
+| Driver matching by distance | Payment: the picker chooses a label and charges nothing |
+| Accounts, bcrypt passwords, signed tokens | |
+| Server-side pricing, signed so it cannot be edited | |
 
-Fares are computed from the real route. The arithmetic is a flat base plus
-per-kilometre and per-minute rates, with no surge and no demand model.
+Fares are computed from the real route, by the server. The arithmetic is a flat
+base plus per-kilometre and per-minute rates, with no surge and no demand
+model.
 
 ## How it is put together
 
@@ -88,15 +91,36 @@ readable reason, rather than a `500` or, worse, a silent success.
 The server listens on `8099`. State is held in an actor, in memory, so a restart
 forgets every ride.
 
-| | |
-|---|---|
-| `GET /health` | ride count, free drivers |
-| `GET /v1/drivers` | the whole fleet |
-| `GET /v1/drivers/nearby?lat=&lon=&class=` | counts and the nearest car |
-| `POST /v1/rides` | create, and match in the same step |
-| `GET /v1/rides/:id` | the ride and its assigned driver |
-| `POST /v1/rides/:id/events` | `matched` · `arrived` · `started` · `completed` · `cancelled` |
-| `POST /v1/rides/:id/cancel` | shorthand for the commonest event |
+Everything but `/health` and the two auth routes needs
+`Authorization: Bearer <token>`. That is a route group rather than a check in
+each handler, so a new endpoint cannot forget it.
+
+| | | |
+|---|---|---|
+| `GET /health` | public | ride count, free drivers |
+| `POST /v1/auth/register` | public | makes an account, returns a token |
+| `POST /v1/auth/login` | public | returns a token |
+| `GET /v1/me` | token | who the token belongs to |
+| `GET /v1/drivers` | token | the whole fleet |
+| `GET /v1/drivers/nearby?lat=&lon=&class=` | token | counts and the nearest car |
+| `POST /v1/quotes` | token | prices a journey and signs the price |
+| `POST /v1/rides` | token | redeems a quote, creates and matches |
+| `GET /v1/rides` | token | your rides, not everyone's |
+| `GET /v1/rides/:id` | token | the ride and its assigned driver |
+| `POST /v1/rides/:id/events` | token | `matched` · `arrived` · `started` · `completed` · `cancelled` |
+| `POST /v1/rides/:id/cancel` | token | shorthand for the commonest event |
+
+### Why booking takes two calls
+
+The client sends the route and the server sends back a price **and a signature
+over it**. Booking then redeems that signed quote instead of naming a fare.
+
+The server cannot price a journey by itself: it has the two coordinates, but
+the distance between them by road is not the distance between them in a
+straight line, and only the app talked to the directions API. So the client
+still supplies the route — and gets no say in what it costs. The quote also
+carries the account it was issued to and expires in two minutes, so it cannot
+be passed to another rider or kept until the price changes.
 
 ```console
 $ curl -s "localhost:8099/v1/drivers/nearby?lat=37.3297&lon=-121.9024&class=single"
@@ -128,27 +152,52 @@ and pricing still work; the booking stops at "couldn't reach dispatch".
 ## Tests
 
 ```bash
-cd TaxiServer && swift test          # 19 tests, ~1 ms
-cd TaxiServer && ./Scripts/smoke.sh  # 10 checks against a running server
+cd TaxiServer && swift test          # 29 tests, ~2 ms
+cd TaxiServer && ./Scripts/smoke.sh  # 28 checks against a running server
 xcodebuild test -project TaxiApp.xcodeproj -scheme TaxiApp \
   -destination "platform=iOS Simulator,id=$DEVICE" -only-testing:TaxiAppTests
 ```
 
-Thirty-two unit tests, all of them under ten milliseconds in total, because none
-of them need a simulator or a socket. The two template UI tests take 38 seconds
+Forty-six unit tests, all of them under a tenth of a second in total, because
+none of them need a simulator or a socket. The two template UI tests take 38 seconds
 between them and are excluded from CI for that reason.
 
-`smoke.sh` is the one that earns its keep. It starts the server, books a ride,
-and checks the things unit tests cannot see: that the state machine is actually
-wired to the routes, that an illegal transition comes back as `409` and says
-why, that six riders in a four-seater is a `400`, and that the car is released
-when the ride ends. It runs identically on a laptop and in CI, so a red build is
-reproducible with one command instead of a log and a guess.
+`smoke.sh` is the one that earns its keep. It starts the server, registers two
+riders, books a ride and checks the things unit tests cannot see. Some of it is
+plumbing: that the state machine is wired to the routes, that an illegal
+transition comes back as `409` and says why, that six riders in a four-seater
+is a `400`, that the car is released when the ride ends.
+
+The rest is the security surface, which is only ever true end to end:
+
+- No token, and a junk token, are both `401`.
+- An unknown email and a wrong password give a **byte-identical** answer, so
+  the endpoint cannot be used to discover who has an account.
+- A quote with one character changed is `401`.
+- A quote issued to one rider, redeemed by another, is `401`.
+- A quote used as a session token is `401` — the two are signed for different
+  purposes and the signer checks which.
+- Another rider reading or cancelling your ride gets `404`, **not** `403`: a
+  403 would confirm the id exists, which is how someone walks a list of other
+  people's rides.
+- The booked ride carries the quoted fare, not a number the client chose.
+
+It runs identically on a laptop and in CI, so a red build is reproducible with
+one command instead of a log and a guess.
 
 ## CI
 
-Two jobs in parallel: the server on Linux in `swift:6.4.3-noble`, the app on the
-`xcode-27` macOS runner.
+Three jobs in parallel: the server on Linux in `swift:6.4.3-noble`, the app on
+the `xcode-27` macOS runner, and a Release archive on the same runner.
+
+The Release job exists because the other two build Debug, and Release is a
+different compiler in every way that matters — optimiser on, dead code
+stripped, `assert` compiled out. It archives unsigned, checks the archive
+carries a dSYM and prints its UUID, then keeps the symbols for 14 days. A crash
+report is a list of addresses until it meets the dSYM whose UUID matches the
+binary that produced it. It stops short of an IPA: that needs an Apple
+Developer account and certificates in secrets, and faking the last step would
+be worse than not taking it.
 
 Two things in the workflow are there because they failed first.
 
@@ -175,12 +224,32 @@ goes green over failing tests.
   problems in dispatch start.
 - **No persistence.** Rides live in memory. Swapping in Postgres is a change to
   `Store.swift` and nothing else, because nothing outside it touches the data.
-- **No authentication.** Anyone who can reach the server can move anyone's ride.
+- **Accounts are in memory, like everything else.** A restart forgets every
+  rider. So does the signing key when `TAXI_TOKEN_SECRET` is unset, which
+  invalidates every token — deliberate, because the alternative is a default
+  secret, and a default secret is how a signing key reaches production.
+- **No rate limiting, and that is the real gap.** Bcrypt makes each guess
+  expensive, but nothing stops a client making them all night, and nothing
+  locks an account out. Of everything missing from auth here, this is the one
+  that matters first under attack.
+- **A token cannot be revoked before it expires.** Signing out forgets the
+  token on the device; it does not stop a copy taken off the device. Revocation
+  needs a denylist, or short access tokens plus a refresh token — and both need
+  storage. No MFA, no email verification, no password reset either.
 - **No driver app.** The rider's phone posts `arrived` and `started`, which in a
   real system only a driver could claim.
-- **The client sends the fare.** The server validates that it is positive and
-  otherwise trusts it. Pricing belongs on the server, where the client cannot
-  choose what it pays.
+- **The client still sends the route, even though it no longer sends the
+  fare.** The server signs the price so it cannot be rewritten, but it is
+  pricing a distance it was told. A client that lies plausibly — say 2 km for a
+  20 km trip — still gets a cheap ride. Closing that means the server doing its
+  own routing, which means a routing engine and an API bill. `Fare.isPlausible`
+  only rejects the obvious: zero distances, and anything averaging over
+  200 km/h.
+- **Payments are not implemented at all.** The payment picker chooses a label.
+  Nothing is authorised, captured or refunded, and there is no card anywhere in
+  this project by design: a real integration hands the card to Apple Pay or a
+  provider SDK and the app only ever sees a token. Building a form that
+  collects card numbers would have been easy and wrong.
 - **The contract types are duplicated** between `RideService.swift` and
   `RideKit`, because the app is an Xcode project and the server is a SwiftPM
   package. One shared package would delete half of `RideService.swift`.

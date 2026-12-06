@@ -90,6 +90,14 @@ enum RideServiceError: LocalizedError {
     case offline
     case rejected(status: Int, reason: String)
 
+    /// The token was missing, expired or not ours. Callers use this to send
+    /// the rider back to the login screen rather than showing them an error
+    /// they cannot act on.
+    var isUnauthorized: Bool {
+        if case .rejected(let status, _) = self { return status == 401 }
+        return false
+    }
+
     var errorDescription: String? {
         switch self {
         case .offline:
@@ -105,19 +113,49 @@ enum RideServiceError: LocalizedError {
 /// Everything the app asks of the dispatch server.
 protocol RideService: Sendable {
     func availability(near pickup: CLLocationCoordinate2D, vehicleClass: String) async throws -> ServerAvailability
+    func quote(_ request: QuoteRequest) async throws -> QuoteResponse
     func createRide(_ request: CreateRide) async throws -> RideView
     func send(event: String, rideID: String) async throws -> RideView
 }
 
+/// Asks the server what a journey costs.
+///
+/// The app sends the route because the app is the side that has one — it
+/// talked to the directions API and the server did not. It does not send a
+/// price, because the price is the server's to decide.
+struct QuoteRequest: Encodable {
+    let pickup: ServerCoordinate
+    let dropoff: ServerCoordinate
+    let metres: Double
+    let seconds: Double
+    let vehicleClass: String
+    let riders: Int
+}
+
+/// The price the server named, and its signature over it.
+///
+/// `quote` is opaque here on purpose. The app cannot read it, cannot change
+/// it, and has no reason to try: it hands the string back when booking and
+/// the server recognises its own work.
+struct QuoteResponse: Decodable {
+    let fareCents: Int
+    let quote: String
+    let expiresInSeconds: Int
+
+    var dollars: Double { Double(fareCents) / 100 }
+}
+
 /// What the app posts to start a ride.
+///
+/// No fare, no vehicle class, no rider count: all three are inside the signed
+/// quote. The app chooses which quote to redeem and nothing about what it
+/// says, which is the difference between an estimate and a price.
 struct CreateRide: Encodable {
     let pickup: ServerCoordinate
     let dropoff: ServerCoordinate
     let pickupName: String
     let dropoffName: String
-    let vehicleClass: String
-    let riders: Int
-    let fareCents: Int
+    let quote: String
 }
 
 /// Talks to TaxiServer over HTTP.
@@ -126,6 +164,15 @@ struct CreateRide: Encodable {
 /// `localhost` the server binds to — no port forwarding, no LAN address.
 struct HTTPRideService: RideService {
     var baseURL = URL(string: "http://localhost:8099")!
+
+    /// The session token.
+    ///
+    /// Read from the Keychain by default rather than passed down from a view,
+    /// because the Keychain is already where the token lives and threading it
+    /// through six screens would create a second place for it to be stale.
+    /// Every endpoint here needs one; only `/health` and the two auth routes
+    /// do not, and the app never calls those from here.
+    var token: String? = KeychainItem.sessionToken.read()
 
     private var decoder: JSONDecoder {
         let decoder = JSONDecoder()
@@ -146,6 +193,10 @@ struct HTTPRideService: RideService {
         return try await get(components.url!)
     }
 
+    func quote(_ request: QuoteRequest) async throws -> QuoteResponse {
+        try await post(baseURL.appending(path: "v1/quotes"), body: request)
+    }
+
     func createRide(_ request: CreateRide) async throws -> RideView {
         try await post(baseURL.appending(path: "v1/rides"), body: request)
     }
@@ -161,15 +212,25 @@ struct HTTPRideService: RideService {
     // MARK: Plumbing
 
     private func get<T: Decodable>(_ url: URL) async throws -> T {
-        try await perform(URLRequest(url: url))
+        try await perform(authorised(URLRequest(url: url)))
     }
 
     private func post<Body: Encodable, T: Decodable>(_ url: URL, body: Body) async throws -> T {
-        var request = URLRequest(url: url)
+        var request = authorised(URLRequest(url: url))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
         return try await perform(request)
+    }
+
+    /// Attaches the bearer token, in one place, so that adding an endpoint
+    /// cannot accidentally add an unauthenticated one.
+    private func authorised(_ request: URLRequest) -> URLRequest {
+        var request = request
+        if let token {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        return request
     }
 
     /// One place where every response is checked, so no caller can forget.
@@ -206,6 +267,11 @@ struct StubRideService: RideService {
         return availability
     }
 
+    func quote(_ request: QuoteRequest) async throws -> QuoteResponse {
+        if let failure { throw failure }
+        return QuoteResponse(fareCents: 1370, quote: "stub-quote", expiresInSeconds: 120)
+    }
+
     func createRide(_ request: CreateRide) async throws -> RideView {
         if let failure { throw failure }
         return view(state: .matched, request: request)
@@ -229,7 +295,7 @@ struct StubRideService: RideService {
     private func view(state: ServerRideState, request: CreateRide) -> RideView {
         RideView(
             ride: ServerRide(id: "stub-ride", state: state, driverID: driver.id,
-                             fareCents: request.fareCents,
+                             fareCents: 1370,
                              pickupName: request.pickupName,
                              dropoffName: request.dropoffName),
             driver: driver

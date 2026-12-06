@@ -12,6 +12,10 @@ import Foundation
 /// .completed` from appearing in a route handler six months from now.
 public struct Ride: Codable, Sendable, Identifiable {
     public let id: String
+    /// Who booked it. Required, with no default, so that a route handler
+    /// cannot create an unowned ride by forgetting an argument — the ride that
+    /// belongs to nobody is the one everybody can cancel.
+    public let accountID: String
     public let pickup: Coordinate
     public let dropoff: Coordinate
     public let pickupName: String
@@ -35,6 +39,7 @@ public struct Ride: Codable, Sendable, Identifiable {
 
     public init(
         id: String = UUID().uuidString,
+        accountID: String,
         pickup: Coordinate,
         dropoff: Coordinate,
         pickupName: String,
@@ -45,6 +50,7 @@ public struct Ride: Codable, Sendable, Identifiable {
         requestedAt: Date = Date()
     ) {
         self.id = id
+        self.accountID = accountID
         self.pickup = pickup
         self.dropoff = dropoff
         self.pickupName = pickupName
