@@ -74,7 +74,7 @@ struct DriverComingPage: View {
                     Task { await startRide() }
                 } label: {
                     if busy {
-                        ProgressView().tint(.white)
+                        ProgressView().tint(Brand.onPrimary)
                     } else {
                         Label("Driver arrived — start ride", systemImage: "figure.wave")
                     }

@@ -105,11 +105,11 @@ struct DriverSearchPage: View {
             Circle()
                 .fill(tint)
                 .frame(width: 92, height: 92)
-                .shadow(color: tint.opacity(0.4), radius: 16, y: 8)
+                .shadow(color: .black.opacity(0.22), radius: 16, y: 8)
 
             Image(systemName: booking.selected?.icon ?? "car.fill")
                 .font(.system(size: 40, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Brand.onPrimary)
         }
         .frame(height: 220)
     }

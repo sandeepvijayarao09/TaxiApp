@@ -65,7 +65,7 @@ struct ContentView: View {
                     // Small all-caps labels need positive tracking or they read
                     // as a jammed-together word.
                     .tracking(1.4)
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(Brand.onPrimary.opacity(0.85))
             }
 
             Text("Where to?")
@@ -73,7 +73,7 @@ struct ContentView: View {
                 // tracking; at default settings it floats.
                 .font(.system(size: 34, weight: .bold))
                 .tracking(-0.5)
-                .foregroundStyle(.white)
+                .foregroundStyle(Brand.onPrimary)
 
             Button {
                 path.append(.search)
@@ -105,7 +105,7 @@ struct ContentView: View {
             RoundedRectangle(cornerRadius: Radius.card + 6)
                 .fill(Brand.primaryGradient)
         }
-        .shadow(color: Brand.primary.opacity(0.3), radius: 18, y: 10)
+        .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
         .padding(.top, Space.s)
     }
 

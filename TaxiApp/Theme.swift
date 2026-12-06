@@ -12,31 +12,43 @@
 //     like.
 //  2. Restyling then costs one file instead of seven.
 //
-//  Colours are semantic, not decorative: `Brand.success` means "this went
-//  right" everywhere it appears, and is never reused because green looked nice.
+//  The interface is monochrome. Colour appears in exactly two places, and in
+//  both of them it is information rather than decoration: a destructive action
+//  and a confirmed one. Nothing else is tinted, so nothing competes with the
+//  map, which is the only genuinely colourful thing on screen and the thing
+//  the rider is actually reading.
 //
 
 import SwiftUI
 
 // MARK: - Palette
 
-/// The app's colours. Surfaces deliberately use the system's semantic colours
-/// so dark mode works without a second palette; only the accents are ours.
 enum Brand {
 
-    // Accents — ours, fixed in both appearances.
+    // Ink. `primary` is the label colour, so it inverts with the appearance:
+    // a filled button is black-on-white in light mode and white-on-black in
+    // dark, with no second palette to maintain.
 
     /// Primary actions, selection, anything the rider should tap next.
-    static let primary = Color(hex: 0x5B4BE1)
-    /// The darker end of the primary gradient. Light falls from above, so the
-    /// deeper tone sits at the bottom.
-    static let primaryDeep = Color(hex: 0x3A2BB8)
-    /// Reserved for the brand mark and the one "this is a taxi" flourish.
-    static let accent = Color(hex: 0xFFC53D)
+    static let primary = Color(.label)
+    /// The far end of the primary gradient. Equal to `primary` while the app
+    /// is monochrome; kept as a separate role so a tonal fill is one edit away.
+    static let primaryDeep = Color(.label)
+    /// What sits *on* a primary fill. Never `.white` at the call site: on an
+    /// inverting fill a fixed white is invisible in one of the two appearances.
+    static let onPrimary = Color(.systemBackground)
 
-    static let success = Color(hex: 0x12B76A)
-    static let danger = Color(hex: 0xF04438)
-    static let info = Color(hex: 0x2E90FA)
+    /// Supporting marks — icons and values that label something without
+    /// claiming attention.
+    static let accent = Color(.secondaryLabel)
+    static let info = Color(.secondaryLabel)
+
+    // The two survivors. These are the system's own semantic colours, not a
+    // brand's: red means destructive on every iOS screen the rider has used,
+    // and dropping it to grey would cost real meaning to save no clutter.
+
+    static let success = Color(.systemGreen)
+    static let danger = Color(.systemRed)
 
     // Surfaces — system semantic, so they invert correctly in dark mode.
 
@@ -47,25 +59,12 @@ enum Brand {
     /// A control resting on a card.
     static let raised = Color(.tertiarySystemBackground)
 
-    /// The primary gradient, used on exactly one button per screen.
+    /// The primary fill, used on exactly one button per screen.
     static let primaryGradient = LinearGradient(
         colors: [primary, primaryDeep],
         startPoint: .top,
         endPoint: .bottom
     )
-}
-
-extension Color {
-    /// Builds a colour from a hex literal, e.g. `Color(hex: 0x5B4BE1)`.
-    init(hex: UInt32) {
-        self.init(
-            .sRGB,
-            red: Double((hex >> 16) & 0xFF) / 255,
-            green: Double((hex >> 8) & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255,
-            opacity: 1
-        )
-    }
 }
 
 // MARK: - Metrics
@@ -93,51 +92,48 @@ enum Radius {
 // MARK: - Ride classes
 
 extension RideKind {
-    /// Each product gets its own hue, used on its icon, its selected row and
-    /// its chip. The colour is a label, so it has to be the same everywhere the
-    /// product appears.
+    /// The colour a product carries onto every screen it appears on.
+    ///
+    /// Monochrome for now: the three products are told apart by their icon,
+    /// their name and their price, which is enough, and three hues competing
+    /// on one list was the loudest thing in the app. The property stays so
+    /// that giving them colour again is one edit rather than seven.
     ///
     /// This lives here rather than in `Models.swift` on purpose: that file
     /// imports only Foundation and CoreLocation, which is what lets the tests
     /// run without a UI framework. A `Color` property there would end that.
-    var tint: Color {
-        switch self {
-        case .share:  Color(hex: 0x12B76A)   // green: the thrifty one
-        case .single: Brand.primary          // the default, so the brand colour
-        case .xl:     Color(hex: 0xF79009)   // amber: bigger, warmer
-        }
-    }
+    var tint: Color { Brand.primary }
 }
 
 // MARK: - Button styles
 
-/// The one filled, gradient button on a screen. There should never be two.
+/// The one filled button on a screen. There should never be two.
 struct PrimaryButton: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
-            .foregroundStyle(.white)
+            .foregroundStyle(isEnabled ? Brand.onPrimary : Color(.systemGray))
             .frame(maxWidth: .infinity)
             .padding(.vertical, Space.l)
             .background {
                 RoundedRectangle(cornerRadius: Radius.control)
                     .fill(isEnabled ? AnyShapeStyle(Brand.primaryGradient)
-                                    : AnyShapeStyle(Color(.systemGray4)))
+                                    : AnyShapeStyle(Color(.systemGray5)))
             }
             // Two low-opacity layers read as real depth; one hard shadow reads
-            // as a glow. The shadow is dropped when disabled so the button
-            // visibly stops being liftable.
-            .shadow(color: Brand.primary.opacity(isEnabled ? 0.28 : 0), radius: 12, y: 6)
-            .shadow(color: Brand.primary.opacity(isEnabled ? 0.16 : 0), radius: 3, y: 1)
+            // as a glow. Black rather than the fill colour: a shadow tinted
+            // with an inverting ink becomes a white halo in dark mode.
+            .shadow(color: .black.opacity(isEnabled ? 0.20 : 0), radius: 12, y: 6)
+            .shadow(color: .black.opacity(isEnabled ? 0.12 : 0), radius: 3, y: 1)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.spring(response: 0.3, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
 
-/// A tinted, unfilled action that sits beside the primary one without
-/// competing with it.
+/// An unfilled action that sits beside the primary one without competing
+/// with it.
 struct SecondaryButton: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     var tint: Color = Brand.primary
@@ -150,7 +146,7 @@ struct SecondaryButton: ButtonStyle {
             .padding(.vertical, Space.l)
             .background {
                 RoundedRectangle(cornerRadius: Radius.control)
-                    .fill(tint.opacity(isEnabled ? 0.12 : 0.06))
+                    .fill(Color(.secondarySystemFill).opacity(isEnabled ? 1 : 0.5))
             }
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.spring(response: 0.3, dampingFraction: 0.7), value: configuration.isPressed)
@@ -165,11 +161,12 @@ struct ChipButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(filled ? .white : tint)
+            .foregroundStyle(filled ? Brand.onPrimary : tint)
             .padding(.horizontal, Space.l)
             .padding(.vertical, Space.s + 2)
             .background {
-                Capsule().fill(filled ? AnyShapeStyle(tint) : AnyShapeStyle(tint.opacity(0.12)))
+                Capsule().fill(filled ? AnyShapeStyle(tint)
+                                      : AnyShapeStyle(Color(.secondarySystemFill)))
             }
             .scaleEffect(configuration.isPressed ? 0.95 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
@@ -203,13 +200,13 @@ extension View {
         modifier(Card(padding: padding))
     }
 
-    /// A coloured circular badge behind an SF Symbol. Used wherever an icon
-    /// needs to carry the meaning of its colour.
+    /// A circular badge behind an SF Symbol, filled with a wash of the symbol's
+    /// own colour so the two always agree.
     func iconBadge(_ tint: Color, size: CGFloat = 40) -> some View {
         self
             .font(.system(size: size * 0.45, weight: .semibold))
             .foregroundStyle(tint)
             .frame(width: size, height: size)
-            .background(Circle().fill(tint.opacity(0.14)))
+            .background(Circle().fill(tint.opacity(0.12)))
     }
 }
