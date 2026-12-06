@@ -17,100 +17,267 @@ struct ContentView: View {
     private let recentSearches = ["Santa Clara University", "Northeastern University Oakland", "SJC Airport"]
     private let suggestions = ["Santana Row", "Levi's Stadium", "Caltrain Station"]
 
+    /// Saved places. The icon and colour travel with the place so the same
+    /// destination looks the same wherever it is shown.
+    private let shortcuts: [(name: String, place: String, icon: String, tint: Color)] = [
+        ("Home", "Santa Clara University", "house.fill", Brand.primary),
+        ("Work", "Santana Row", "briefcase.fill", Brand.info),
+        ("Airport", "SJC Airport", "airplane", Brand.accent),
+    ]
+
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    searchBar
-                    scheduleToggle
+                VStack(alignment: .leading, spacing: Space.xl) {
+                    hero
+                    shortcutRow
+                    whenToGo
                     recents
                     sponsored
-                    NavigationLink("UIKit lifecycle demo", value: Route.lifecycle)
-                        .font(.footnote)
+                    lifecycleLink
                 }
-                .padding()
+                .padding(.horizontal, Space.l)
+                .padding(.bottom, Space.xxl)
             }
+            .background(Brand.canvas)
             .navigationTitle("TaxiApp")
             .navigationDestination(for: Route.self) { route in
                 destination(for: route)
             }
         }
+        .tint(Brand.primary)
         .environment(booking)
     }
 
-    // MARK: Sections
+    // MARK: Hero
 
-    private var searchBar: some View {
-        Button {
-            path.append(.search)
-        } label: {
-            HStack {
-                Image(systemName: "magnifyingglass")
-                Text(booking.destination.isEmpty ? "Where to?" : booking.destination)
-                Spacer()
+    /// The one coloured block on the screen, and the screen's single focal
+    /// point: everything else is neutral so this is unambiguously where the eye
+    /// lands first.
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: Space.l) {
+            HStack(spacing: Space.s) {
+                Image(systemName: "car.side.fill")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Brand.accent)
+                Text("RIDE ANYWHERE")
+                    .font(.caption.weight(.bold))
+                    // Small all-caps labels need positive tracking or they read
+                    // as a jammed-together word.
+                    .tracking(1.4)
+                    .foregroundStyle(.white.opacity(0.85))
             }
-            .padding()
-            .background(Color(.systemGray6))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+
+            Text("Where to?")
+                // Large display type wants tight leading and slightly negative
+                // tracking; at default settings it floats.
+                .font(.system(size: 34, weight: .bold))
+                .tracking(-0.5)
+                .foregroundStyle(.white)
+
+            Button {
+                path.append(.search)
+            } label: {
+                HStack(spacing: Space.m) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.headline)
+                        .foregroundStyle(Brand.primary)
+                    Text(booking.destination.isEmpty ? "Search a destination" : booking.destination)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(booking.destination.isEmpty ? .secondary : .primary)
+                        .lineLimit(1)
+                    Spacer()
+                    Image(systemName: "arrow.right.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(Brand.primary)
+                }
+                .padding(Space.l)
+                .background {
+                    RoundedRectangle(cornerRadius: Radius.control)
+                        .fill(Brand.canvas)
+                }
+            }
+            .buttonStyle(.plain)
         }
-        .foregroundStyle(.primary)
+        .padding(Space.xl)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: Radius.card + 6)
+                .fill(Brand.primaryGradient)
+        }
+        .shadow(color: Brand.primary.opacity(0.3), radius: 18, y: 10)
+        .padding(.top, Space.s)
     }
 
-    /// Bound to the shared booking, so the choice survives into the search screen.
-    private var scheduleToggle: some View {
-        Picker("When", selection: $booking.scheduleLater) {
-            Text("Book now").tag(false)
-            Text("Schedule later").tag(true)
-        }
-        .pickerStyle(.segmented)
-    }
+    // MARK: Saved places
 
-    private var recents: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Recent").font(.headline)
-            ForEach(recentSearches, id: \.self) { place in
+    private var shortcutRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Space.m) {
+                ForEach(shortcuts, id: \.name) { shortcut in
+                    Button {
+                        booking.destination = shortcut.place
+                        path.append(.search)
+                    } label: {
+                        Label(shortcut.name, systemImage: shortcut.icon)
+                    }
+                    .buttonStyle(ChipButton(tint: shortcut.tint))
+                }
+
                 Button {
-                    booking.destination = place
                     path.append(.search)
                 } label: {
-                    HStack {
-                        Image(systemName: "clock")
-                        Text(place)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption).foregroundStyle(.tertiary)
-                    }
-                    .padding(.vertical, 4)
+                    Label("More", systemImage: "ellipsis")
                 }
-                .foregroundStyle(.primary)
+                .buttonStyle(ChipButton(tint: Color(.systemGray)))
+            }
+            // The row scrolls edge to edge, but the chips still start on the
+            // same left margin as everything else.
+            .padding(.horizontal, Space.l)
+        }
+        .padding(.horizontal, -Space.l)
+    }
+
+    // MARK: When
+
+    /// Two chips rather than a segmented control: the choice is worth seeing
+    /// from across the room, and the selected state carries the brand colour.
+    private var whenToGo: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            sectionTitle("When")
+            HStack(spacing: Space.m) {
+                Button {
+                    booking.scheduleLater = false
+                } label: {
+                    Label("Book now", systemImage: "bolt.fill")
+                }
+                .buttonStyle(ChipButton(tint: Brand.success, filled: !booking.scheduleLater))
+
+                Button {
+                    booking.scheduleLater = true
+                } label: {
+                    Label("Schedule", systemImage: "calendar")
+                }
+                .buttonStyle(ChipButton(tint: Brand.primary, filled: booking.scheduleLater))
+
+                Spacer()
             }
         }
     }
 
+    // MARK: Recents
+
+    private var recents: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            sectionTitle("Recent")
+
+            VStack(spacing: 0) {
+                ForEach(Array(recentSearches.enumerated()), id: \.element) { index, place in
+                    Button {
+                        booking.destination = place
+                        path.append(.search)
+                    } label: {
+                        HStack(spacing: Space.m) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .iconBadge(Brand.info, size: 36)
+                            Text(place)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.bold())
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, Space.m)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+
+                    // Dividers between rows but not after the last one, and
+                    // inset past the icon so the text column reads as a column.
+                    if index < recentSearches.count - 1 {
+                        Divider().padding(.leading, 36 + Space.m)
+                    }
+                }
+            }
+            .card(padding: Space.l)
+        }
+    }
+
+    // MARK: Sponsored
+
     private var sponsored: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Suggested for you").font(.headline)
+        VStack(alignment: .leading, spacing: Space.m) {
+            sectionTitle("Suggested for you")
+
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack {
-                    ForEach(suggestions, id: \.self) { place in
+                HStack(spacing: Space.m) {
+                    ForEach(Array(suggestions.enumerated()), id: \.element) { index, place in
+                        let tint = [Brand.primary, Brand.success, Brand.accent][index % 3]
+
                         Button {
                             booking.destination = place
                             path.append(.search)
                         } label: {
-                            VStack(alignment: .leading) {
-                                Image(systemName: "mappin.circle.fill").font(.title)
-                                Text(place).font(.subheadline)
-                                Text("Sponsored").font(.caption).foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: Space.s) {
+                                Image(systemName: "mappin.and.ellipse")
+                                    .iconBadge(tint, size: 38)
+                                Spacer(minLength: Space.s)
+                                Text(place)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                    .lineLimit(2)
+                                Text("Sponsored")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(tint)
                             }
-                            .frame(width: 140, height: 100)
-                            .background(Color(.systemGray6))
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .frame(width: 150, height: 140, alignment: .leading)
+                            .padding(Space.l)
+                            .background {
+                                RoundedRectangle(cornerRadius: Radius.card)
+                                    .fill(tint.opacity(0.10))
+                            }
+                            .overlay {
+                                RoundedRectangle(cornerRadius: Radius.card)
+                                    .strokeBorder(tint.opacity(0.22), lineWidth: 1)
+                            }
                         }
-                        .foregroundStyle(.primary)
+                        .buttonStyle(.plain)
                     }
                 }
+                .padding(.horizontal, Space.l)
+            }
+            .padding(.horizontal, -Space.l)
+        }
+    }
+
+    // MARK: Bits
+
+    private var lifecycleLink: some View {
+        NavigationLink(value: Route.lifecycle) {
+            HStack(spacing: Space.s) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                Text("UIKit lifecycle demo")
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.bold())
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(Space.m)
+            .background {
+                RoundedRectangle(cornerRadius: Radius.control)
+                    .fill(Brand.surface)
             }
         }
+        .buttonStyle(.plain)
+    }
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.headline)
+            .foregroundStyle(.primary)
     }
 
     // MARK: Routing

@@ -60,7 +60,7 @@ enum RideKind: String, CaseIterable, Identifiable {
         switch self {
         case .share: "person.2.fill"
         case .single: "car.fill"
-        case .xl: "bus.fill"
+        case .xl: "car.2.fill"
         }
     }
 

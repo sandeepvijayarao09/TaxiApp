@@ -29,7 +29,7 @@ struct DriverSearchPage: View {
     @State private var pulse = false
 
     var body: some View {
-        VStack(spacing: 28) {
+        VStack(spacing: Space.xl) {
             Spacer()
             switch phase {
             case .searching: searching
@@ -37,9 +37,12 @@ struct DriverSearchPage: View {
             case .failed(let reason): message("Couldn't reach dispatch", reason)
             }
             Spacer()
-            Button("Cancel", role: .destructive) { path.removeAll() }
+
+            Button("Cancel search") { path.removeAll() }
+                .buttonStyle(SecondaryButton(tint: Brand.danger))
         }
-        .padding()
+        .padding(Space.l)
+        .background(Brand.canvas)
         .navigationTitle("Finding a driver")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden()
@@ -50,46 +53,83 @@ struct DriverSearchPage: View {
     // MARK: Phases
 
     private var searching: some View {
-        VStack(spacing: 28) {
-            ZStack {
-                Circle()
-                    .fill(Color.blue.opacity(0.15))
-                    .frame(width: 160, height: 160)
-                    .scaleEffect(pulse ? 1.15 : 0.9)
-                    .animation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true), value: pulse)
-                Image(systemName: booking.selected?.icon ?? "car.fill")
-                    .font(.system(size: 52))
-            }
+        let tint = booking.selected?.kind.tint ?? Brand.primary
 
-            Text("Finding your \(booking.selected?.name ?? "ride")…")
-                .font(.title3.bold())
+        return VStack(spacing: Space.xl) {
+            radar(tint)
+
+            VStack(spacing: Space.s) {
+                Text("Finding your \(booking.selected?.name ?? "ride")…")
+                    .font(.title3.weight(.bold))
+                Text("Matching you with the nearest free car")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
 
             if let availability = booking.availability {
                 HStack(spacing: 0) {
-                    stat("\(availability.nearby)", "nearby")
-                    Divider().frame(height: 40)
-                    stat("\(availability.free)", "free now")
-                    Divider().frame(height: 40)
-                    stat(availability.nearestMetres.map { "\(Int($0)) m" } ?? "—", "closest")
+                    stat("\(availability.nearby)", "nearby", "car.fill", Brand.primary)
+                    Divider().frame(height: 44)
+                    stat("\(availability.free)", "free now", "checkmark.circle.fill", Brand.success)
+                    Divider().frame(height: 44)
+                    stat(availability.nearestMetres.map { "\(Int($0))m" } ?? "—",
+                         "closest", "location.fill", Brand.info)
                 }
-                .padding(.vertical, 12)
-                .background(Color(.systemGray6))
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .transition(.opacity)
+                .padding(.vertical, Space.l)
+                .card(padding: 0)
+                .transition(.scale(scale: 0.95).combined(with: .opacity))
             } else {
-                ProgressView().padding(.vertical, 24)
+                ProgressView().tint(tint).padding(.vertical, Space.xl)
             }
         }
-        .animation(.default, value: booking.availability)
+        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: booking.availability)
+    }
+
+    /// Three rings pulsing outward in the product's own colour. The staggered
+    /// delays are what make it read as a sweep rather than a throb.
+    private func radar(_ tint: Color) -> some View {
+        ZStack {
+            ForEach(0..<3, id: \.self) { ring in
+                Circle()
+                    .fill(tint.opacity(0.12))
+                    .frame(width: 120 + CGFloat(ring) * 44)
+                    .scaleEffect(pulse ? 1.08 : 0.88)
+                    .animation(
+                        .easeInOut(duration: 1.6)
+                        .repeatForever(autoreverses: true)
+                        .delay(Double(ring) * 0.22),
+                        value: pulse
+                    )
+            }
+
+            Circle()
+                .fill(tint)
+                .frame(width: 92, height: 92)
+                .shadow(color: tint.opacity(0.4), radius: 16, y: 8)
+
+            Image(systemName: booking.selected?.icon ?? "car.fill")
+                .font(.system(size: 40, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .frame(height: 220)
     }
 
     private func message(_ title: String, _ detail: String) -> some View {
-        ContentUnavailableView {
-            Label(title, systemImage: "car.circle")
-        } description: {
-            Text(detail)
-        } actions: {
+        VStack(spacing: Space.l) {
+            Image(systemName: "car.circle.fill")
+                .iconBadge(Brand.danger, size: 72)
+
+            VStack(spacing: Space.s) {
+                Text(title).font(.title3.weight(.bold))
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+
             Button("Try again") { Task { await findDriver() } }
+                .buttonStyle(PrimaryButton())
+                .frame(maxWidth: 240)
         }
     }
 
@@ -137,10 +177,17 @@ struct DriverSearchPage: View {
         }
     }
 
-    private func stat(_ value: String, _ label: String) -> some View {
-        VStack(spacing: 2) {
-            Text(value).font(.title3.bold()).monospacedDigit()
-            Text(label).font(.caption2).foregroundStyle(.secondary)
+    private func stat(_ value: String, _ label: String, _ icon: String, _ tint: Color) -> some View {
+        VStack(spacing: Space.xs) {
+            Image(systemName: icon)
+                .font(.caption2.bold())
+                .foregroundStyle(tint)
+            Text(value)
+                .font(.title3.weight(.bold))
+                .monospacedDigit()
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
     }

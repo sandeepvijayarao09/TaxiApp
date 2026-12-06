@@ -32,8 +32,7 @@ struct ResultsPage: View {
         Group {
             switch phase {
             case .loading:
-                ProgressView("Finding a route…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                loading
 
             case .failed(let message):
                 ContentUnavailableView {
@@ -42,15 +41,28 @@ struct ResultsPage: View {
                     Text(message)
                 } actions: {
                     Button("Try again") { Task { await load() } }
+                        .buttonStyle(SecondaryButton())
+                        .frame(maxWidth: 200)
                 }
 
             case .ready(let trip, let options):
                 results(trip: trip, options: options)
             }
         }
+        .background(Brand.canvas)
         .navigationTitle(booking.destination.isEmpty ? "Rides" : "To \(booking.destination)")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+    }
+
+    private var loading: some View {
+        VStack(spacing: Space.l) {
+            ProgressView().controlSize(.large).tint(Brand.primary)
+            Text("Measuring your route…")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// Asks the planner for a route, then prices every product against it.
@@ -70,51 +82,138 @@ struct ResultsPage: View {
 
     @ViewBuilder
     private func results(trip: Trip, options: [RideOption]) -> some View {
-        @Bindable var booking = booking
-
         VStack(spacing: 0) {
-            Map {
-                Marker(booking.start, coordinate: trip.start).tint(.green)
-                Marker(booking.destination, coordinate: trip.end).tint(.red)
-                if !trip.shape.isEmpty {
-                    MapPolyline(coordinates: trip.shape)
-                        .stroke(.blue, lineWidth: 5)
-                }
+            ZStack(alignment: .bottom) {
+                map(trip)
+                tripSummary(trip)
+                    .padding(.horizontal, Space.l)
+                    .padding(.bottom, Space.m)
             }
-            .frame(height: 240)
 
-            Text("\(trip.kilometres, specifier: "%.1f") km · \(Int(trip.minutes)) min drive")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(.vertical, 8)
-
-            List(options, selection: $booking.selected) { option in
-                HStack(spacing: 12) {
-                    Image(systemName: option.icon)
-                        .frame(width: 30)
-                    VStack(alignment: .leading) {
-                        Text(option.name).font(.headline)
-                        Text("\(option.seats) seats · \(option.pickupMinutes) min away")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+            ScrollView {
+                VStack(spacing: Space.m) {
+                    ForEach(options) { option in
+                        optionRow(option)
                     }
-                    Spacer()
-                    Text(option.price, format: .currency(code: "USD")).bold()
                 }
-                .contentShape(.rect)
-                .tag(option)
+                .padding(Space.l)
             }
-            .listStyle(.plain)
-            .environment(\.editMode, .constant(.active))
+        }
+        .safeAreaInset(edge: .bottom) { footer }
+    }
 
-            footer
+    private func map(_ trip: Trip) -> some View {
+        Map {
+            Marker(booking.start, coordinate: trip.start).tint(Brand.success)
+            Marker(booking.destination, coordinate: trip.end).tint(Brand.danger)
+            if !trip.shape.isEmpty {
+                MapPolyline(coordinates: trip.shape)
+                    .stroke(Brand.primary, style: .init(lineWidth: 6, lineCap: .round, lineJoin: .round))
+            }
+        }
+        .frame(height: 260)
+    }
+
+    /// Distance and duration float over the map rather than sitting under it:
+    /// they describe the map, so they belong on it.
+    private func tripSummary(_ trip: Trip) -> some View {
+        HStack(spacing: Space.l) {
+            // `specifier:` is a Text interpolation and this is a plain String,
+            // so the formatting is done here instead.
+            summaryStat("point.topleft.down.to.point.bottomright.curvepath.fill",
+                        String(format: "%.1f km", trip.kilometres),
+                        Brand.primary)
+            Divider().frame(height: 28)
+            summaryStat("clock.fill", "\(Int(trip.minutes)) min", Brand.info)
+            Divider().frame(height: 28)
+            summaryStat("person.2.fill", "\(booking.riders)", Brand.accent)
+        }
+        .padding(.vertical, Space.m)
+        .padding(.horizontal, Space.l)
+        .background {
+            Capsule().fill(.regularMaterial)
+        }
+        .overlay {
+            Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+    }
+
+    private func summaryStat(_ icon: String, _ value: String, _ tint: Color) -> some View {
+        HStack(spacing: Space.s) {
+            Image(systemName: icon)
+                .font(.caption.bold())
+                .foregroundStyle(tint)
+            Text(value)
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
         }
     }
+
+    /// One selectable product. The whole card is the control — a row that only
+    /// responds on a small radio button is a row people miss.
+    private func optionRow(_ option: RideOption) -> some View {
+        let selected = booking.selected == option
+        let tint = option.kind.tint
+
+        return Button {
+            booking.selected = option
+        } label: {
+            HStack(spacing: Space.l) {
+                Image(systemName: option.icon)
+                    .iconBadge(tint, size: 48)
+
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text(option.name)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    HStack(spacing: Space.s) {
+                        Label("\(option.seats)", systemImage: "person.fill")
+                        Text("·")
+                        Text("\(option.pickupMinutes) min away")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: Space.s)
+
+                VStack(alignment: .trailing, spacing: Space.xs) {
+                    Text(option.price, format: .currency(code: "USD"))
+                        .font(.title3.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                    if selected {
+                        Label("Selected", systemImage: "checkmark.circle.fill")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(tint)
+                    }
+                }
+            }
+            .padding(Space.l)
+            .background {
+                RoundedRectangle(cornerRadius: Radius.card)
+                    .fill(selected ? tint.opacity(0.10) : Brand.surface)
+            }
+            .overlay {
+                // The selected card is named by a ring in its own colour. Two
+                // signals, not one: fill and border, so it survives a squint.
+                RoundedRectangle(cornerRadius: Radius.card)
+                    .strokeBorder(selected ? tint : Color.primary.opacity(0.06),
+                                  lineWidth: selected ? 2 : 1)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .animation(.spring(response: 0.3, dampingFraction: 0.75), value: selected)
+    }
+
+    // MARK: Footer
 
     private var footer: some View {
         @Bindable var booking = booking
 
-        return VStack(spacing: 12) {
+        return VStack(spacing: Space.m) {
             Picker("Payment", selection: $booking.payment) {
                 ForEach(PaymentMethod.allCases) { method in
                     Text(method.rawValue).tag(method)
@@ -122,7 +221,7 @@ struct ResultsPage: View {
             }
             .pickerStyle(.segmented)
 
-            HStack(spacing: 12) {
+            HStack(spacing: Space.m) {
                 // "Schedule" from the spec: flips this booking to a later pickup
                 // without leaving the screen.
                 Button {
@@ -130,28 +229,22 @@ struct ResultsPage: View {
                     path.append(.confirmation)
                 } label: {
                     Label("Schedule", systemImage: "calendar")
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                        .background(Color(.systemGray5))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
-                .foregroundStyle(.primary)
+                .buttonStyle(SecondaryButton())
                 .disabled(booking.selected == nil)
+                .frame(maxWidth: 150)
 
-                Button {
+                Button(booking.selected.map { "Select \($0.name)" } ?? "Choose a ride") {
                     path.append(.confirmation)
-                } label: {
-                    Text(booking.selected.map { "Select \($0.name)" } ?? "Choose a ride")
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                        .background(booking.selected == nil ? Color.gray : Color.black)
-                        .foregroundStyle(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
+                .buttonStyle(PrimaryButton())
                 .disabled(booking.selected == nil)
             }
         }
-        .padding()
+        .padding(.horizontal, Space.l)
+        .padding(.top, Space.m)
+        .padding(.bottom, Space.s)
+        .background(.bar)
     }
 }
 
