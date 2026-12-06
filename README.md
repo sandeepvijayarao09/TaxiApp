@@ -29,6 +29,10 @@ map shows it closing on the pickup — that position comes from the server, not
 from an animation on the phone. The ride screen shows the next turn, which is a
 genuine instruction from the route.
 
+**Your rides**, in the account menu, lists everything this account has booked —
+upcoming bookings first, then the past, each with what it cost and what became
+of it.
+
 A ride can also be booked for later. The server holds it, unmatched, until its
 time comes, and the app says so rather than claiming no cars are free — which
 is what it used to say, because a ride with no driver has two quite different
@@ -68,6 +72,7 @@ TaxiApp/                 SwiftUI client, iOS 26+
   RideService.swift      The only file that talks to the server
   LocationProvider.swift Where the rider is, once, on request
   DestinationSearch.swift Suggestions as you type
+  HistoryPage.swift      Everything this account has booked
   Keychain.swift         Where the session token lives
   Booking.swift          One @Observable object; the screens share it
   …Page.swift            Seven screens
@@ -203,11 +208,12 @@ and pricing still work; the booking stops at "couldn't reach dispatch".
 ```bash
 cd TaxiServer && swift test          # 36 tests, ~2 ms
 cd TaxiServer && ./Scripts/smoke.sh  # 32 checks against a running server
+# 24 app tests
 xcodebuild test -project TaxiApp.xcodeproj -scheme TaxiApp \
   -destination "platform=iOS Simulator,id=$DEVICE" -only-testing:TaxiAppTests
 ```
 
-Fifty-four unit tests, all of them under a tenth of a second in total, because
+Sixty unit tests, all of them under a tenth of a second in total, because
 none of them need a simulator or a socket. The two template UI tests take 38 seconds
 between them and are excluded from CI for that reason.
 

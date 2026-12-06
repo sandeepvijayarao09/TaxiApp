@@ -41,6 +41,9 @@ struct ContentView: View {
                         if let email = session.email {
                             Text(email)
                         }
+                        Button("Your rides", systemImage: "clock.arrow.circlepath") {
+                            path.append(.history)
+                        }
                         Button("Sign out", role: .destructive) { session.signOut() }
                     } label: {
                         Image(systemName: "person.crop.circle")
@@ -137,6 +140,7 @@ struct ContentView: View {
         case .driverSearch: DriverSearchPage(path: $path)
         case .driverComing: DriverComingPage(path: $path)
         case .ride:         RidePage(path: $path)
+        case .history:      HistoryPage()
         case .lifecycle:    LifecycleScreen()
         }
     }

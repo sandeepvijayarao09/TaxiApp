@@ -29,6 +29,7 @@ enum Route: Hashable {
     case driverSearch
     case driverComing
     case ride
+    case history
     case lifecycle
 }
 

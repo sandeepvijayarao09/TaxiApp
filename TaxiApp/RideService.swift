@@ -70,13 +70,16 @@ struct ServerDriver: Codable, Hashable {
 }
 
 /// Mirrors `RideKit.Ride`, minus the fields the app does not read.
-struct ServerRide: Codable {
+struct ServerRide: Codable, Identifiable {
     let id: String
     let state: ServerRideState
     let driverID: String?
     let fareCents: Int
     let pickupName: String
     let dropoffName: String
+    let requestedAt: Date
+    let vehicleClass: String
+    let riders: Int
     /// Set only when the rider booked ahead. It is what tells the app that a
     /// ride with no driver is waiting for its hour, rather than for a car.
     var scheduledFor: Date? = nil
@@ -135,6 +138,12 @@ protocol RideService: Sendable {
     /// Re-reads a ride. Used to follow the car in, since this server pushes
     /// nothing — a real one would hold a socket open instead of being asked
     /// the same question every two seconds.
+    /// Every ride this account has booked, newest first. The server scopes
+    /// it to the bearer token; there is no account id in the request, because
+    /// a client that can name whose rides it wants will eventually name
+    /// someone else's.
+    func rides() async throws -> [ServerRide]
+
     func ride(id: String) async throws -> RideView
 }
 
@@ -231,6 +240,10 @@ struct HTTPRideService: RideService {
         try await get(baseURL.appending(path: "v1/rides/\(id)"))
     }
 
+    func rides() async throws -> [ServerRide] {
+        try await get(baseURL.appending(path: "v1/rides"))
+    }
+
     // MARK: Plumbing
 
     private func get<T: Decodable>(_ url: URL) async throws -> T {
@@ -304,9 +317,33 @@ struct StubRideService: RideService {
         if let failure { throw failure }
         return RideView(
             ride: ServerRide(id: id, state: .matched, driverID: driver.id,
-                             fareCents: 1370, pickupName: "Diridon", dropoffName: "SJC"),
+                             fareCents: 1370, pickupName: "Diridon", dropoffName: "SJC",
+                             requestedAt: .now, vehicleClass: "single", riders: 1),
             driver: driver
         )
+    }
+
+    /// Three rides, one of each shape the history screen has to lay out: a
+    /// finished one, one booked for later, and one that was cancelled.
+    var history: [ServerRide] = [
+        ServerRide(id: "r-1", state: .completed, driverID: "d-003", fareCents: 1272,
+                   pickupName: "San Jose Diridon", dropoffName: "Santana Row",
+                   requestedAt: .now.addingTimeInterval(-3600),
+                   vehicleClass: "single", riders: 1),
+        ServerRide(id: "r-2", state: .requested, driverID: nil, fareCents: 1164,
+                   pickupName: "San Jose Diridon", dropoffName: "SJC Airport",
+                   requestedAt: .now.addingTimeInterval(-600),
+                   vehicleClass: "single", riders: 2,
+                   scheduledFor: .now.addingTimeInterval(86_400)),
+        ServerRide(id: "r-3", state: .cancelled, driverID: "d-001", fareCents: 2035,
+                   pickupName: "Levi's Stadium", dropoffName: "Caltrain Station",
+                   requestedAt: .now.addingTimeInterval(-172_800),
+                   vehicleClass: "xl", riders: 5)
+    ]
+
+    func rides() async throws -> [ServerRide] {
+        if let failure { throw failure }
+        return history
     }
 
     func send(event: String, rideID: String) async throws -> RideView {
@@ -319,7 +356,8 @@ struct StubRideService: RideService {
         }
         return RideView(
             ride: ServerRide(id: rideID, state: state, driverID: driver.id,
-                             fareCents: 1370, pickupName: "Diridon", dropoffName: "SJC"),
+                             fareCents: 1370, pickupName: "Diridon", dropoffName: "SJC",
+                             requestedAt: .now, vehicleClass: "single", riders: 1),
             driver: driver
         )
     }
@@ -329,7 +367,8 @@ struct StubRideService: RideService {
             ride: ServerRide(id: "stub-ride", state: state, driverID: driver.id,
                              fareCents: 1370,
                              pickupName: request.pickupName,
-                             dropoffName: request.dropoffName),
+                             dropoffName: request.dropoffName,
+                             requestedAt: .now, vehicleClass: "single", riders: 1),
             driver: driver
         )
     }
