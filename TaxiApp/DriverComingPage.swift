@@ -16,6 +16,8 @@ struct DriverComingPage: View {
     var service: RideService = HTTPRideService()
 
     @State private var busy = false
+    @State private var cancelling = false
+    @State private var confirmingCancel = false
     @State private var problem: String?
 
     var body: some View {
@@ -106,7 +108,35 @@ struct DriverComingPage: View {
                 .foregroundStyle(.white)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            .disabled(busy)
+            .disabled(busy || cancelling)
+
+            // The server has always accepted `cancelled` from `matched`;
+            // without this nothing in the app can send it, so a whole branch
+            // of the state machine is unreachable from the UI.
+            Button(role: .destructive) {
+                confirmingCancel = true
+            } label: {
+                Group {
+                    if cancelling {
+                        ProgressView()
+                    } else {
+                        Text("Cancel ride")
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .disabled(busy || cancelling)
+            // Anchored to the button rather than the screen: a dialog hung off
+            // the root opens at the top of the map, with nothing to connect it
+            // to the control that summoned it.
+            .confirmationDialog("Cancel this ride?",
+                                isPresented: $confirmingCancel,
+                                titleVisibility: .visible) {
+                Button("Cancel ride", role: .destructive) { Task { await cancelRide() } }
+                Button("Keep my ride", role: .cancel) {}
+            } message: {
+                Text("Your driver is already on the way.")
+            }
         }
         .padding()
     }
@@ -132,6 +162,32 @@ struct DriverComingPage: View {
         } catch {
             busy = false
             problem = error.localizedDescription
+        }
+    }
+
+    /// Tells dispatch the rider is not taking this ride, which releases the
+    /// car back into the fleet.
+    ///
+    /// Unlike ``endRide()`` on the next screen, this one reports its failure
+    /// rather than clearing the booking regardless. Ending a ride that the
+    /// server missed costs nothing — the rider is out of the car either way.
+    /// A cancel that silently did not happen holds a car forever.
+    private func cancelRide() async {
+        guard let rideID = booking.serverRideID else {
+            booking.reset()
+            path.removeAll()
+            return
+        }
+        cancelling = true
+        problem = nil
+        do {
+            _ = try await service.send(event: "cancelled", rideID: rideID)
+            cancelling = false
+            booking.reset()
+            path.removeAll()
+        } catch {
+            cancelling = false
+            problem = "Couldn't cancel: \(error.localizedDescription)"
         }
     }
 
