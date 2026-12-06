@@ -36,6 +36,9 @@ enum Route: Hashable {
     case driverComing
     case ride
     case history
+    case account
+    case payment
+    case help
     case lifecycle
 }
 
@@ -57,7 +60,27 @@ final class Booking {
 
     // Chosen on the results screen
     var selected: RideOption?
-    var payment: PaymentMethod = .card
+
+    /// How the rider says they will pay, remembered between launches.
+    ///
+    /// A preference, not part of this booking: choosing Apple Pay once and
+    /// being handed Card again tomorrow is the kind of small forgetfulness
+    /// that makes an app feel unfinished. It survives ``reset()`` for the
+    /// same reason.
+    var payment: PaymentMethod = .card {
+        didSet { UserDefaults.standard.set(payment.rawValue, forKey: Self.paymentKey) }
+    }
+
+    private static let paymentKey = "defaultPaymentMethod"
+
+    init() {
+        // Assigning in init does not fire `didSet`, so this reads the stored
+        // value without immediately writing it back.
+        if let stored = UserDefaults.standard.string(forKey: Self.paymentKey),
+           let method = PaymentMethod(rawValue: stored) {
+            payment = method
+        }
+    }
 
     // Owned by the dispatch server, not by this app. The app asks; the server
     // decides. `serverState` is the server's answer, never set locally.

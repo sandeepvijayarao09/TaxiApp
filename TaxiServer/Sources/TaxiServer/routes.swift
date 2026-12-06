@@ -72,7 +72,8 @@ func routes(_ app: Application, store: Store, accounts: Accounts, signer: Signer
             throw Abort(.unauthorized, reason: "account no longer exists")
         }
         return SessionResponse(token: "", expiresInSeconds: 0,
-                               accountID: account.id, email: account.email)
+                               accountID: account.id, email: account.email,
+                               memberSince: account.createdAt)
     }
 
     // GET /v1/drivers/nearby?lat=&lon=&class=single
@@ -224,7 +225,8 @@ private func session(for account: Account, signer: Signer) throws -> SessionResp
                                lifetime: sessionLifetime),
         expiresInSeconds: Int(sessionLifetime),
         accountID: account.id,
-        email: account.email
+        email: account.email,
+        memberSince: account.createdAt
     )
 }
 

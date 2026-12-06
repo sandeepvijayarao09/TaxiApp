@@ -35,9 +35,16 @@ map shows it closing on the pickup — that position comes from the server, not
 from an animation on the phone. The ride screen shows the next turn, which is a
 genuine instruction from the route.
 
-**Your rides**, in the account menu, lists everything this account has booked —
-upcoming bookings first, then the past, each with what it cost and what became
-of it.
+**Account**, behind the person button, is where the rider's own things live:
+the address they signed up with and the month they did it, **Your rides**,
+their payment preference, and help. **Your rides** lists everything this
+account has booked — upcoming bookings first, then the past, each with what it
+cost and what became of it. **Payment** remembers a choice rather than taking
+one: there is no card form here and there will not be one, because collecting a
+card number means handling it, and the honest version of that screen hands the
+whole job to Apple Pay or a provider's SDK. **Help** answers questions this app
+can actually answer, and the fare answer is generated from the same constants
+the app charges with, so it cannot quietly go out of date.
 
 A ride can also be booked for later. The server holds it, unmatched, until its
 time comes, and the app says so rather than claiming no cars are free — which
@@ -80,9 +87,10 @@ TaxiApp/                 SwiftUI client, iOS 26+
   DestinationSearch.swift Suggestions as you type
   CurrentLocationMap.swift The home screen's map, and when it may ask
   HistoryPage.swift      Everything this account has booked
+  AccountPage.swift      The rider's own corner: who, rides, payment, help
   Keychain.swift         Where the session token lives
   Booking.swift          One @Observable object; the screens share it
-  …Page.swift            Seven screens
+  …Page.swift            Nine screens
 
 TaxiServer/              Vapor package
   Sources/RideKit/       The domain. No web framework anywhere in it.
@@ -214,13 +222,13 @@ and pricing still work; the booking stops at "couldn't reach dispatch".
 
 ```bash
 cd TaxiServer && swift test          # 36 tests, ~2 ms
-cd TaxiServer && ./Scripts/smoke.sh  # 32 checks against a running server
-# 24 app tests
+cd TaxiServer && ./Scripts/smoke.sh  # 34 checks against a running server
+# 31 app tests
 xcodebuild test -project TaxiApp.xcodeproj -scheme TaxiApp \
   -destination "platform=iOS Simulator,id=$DEVICE" -only-testing:TaxiAppTests
 ```
 
-Sixty unit tests, all of them under a tenth of a second in total, because
+Sixty-seven unit tests, all of them under a tenth of a second in total, because
 none of them need a simulator or a socket. The two template UI tests take 38 seconds
 between them and are excluded from CI for that reason.
 

@@ -35,6 +35,15 @@ trap cleanup EXIT
 
 [ -x "$BINARY" ] || { echo "building…"; (cd "$ROOT" && swift build); }
 
+# A server left over from an earlier session answers /health exactly like the
+# one this script is about to start, so without this check the script's own
+# server dies on bind, every check runs against the stale binary, and the
+# failure you eventually get names the wrong thing entirely. Found the hard
+# way: a passing suite against yesterday's code.
+if curl -fsS "$BASE/health" >/dev/null 2>&1; then
+  fail "something is already listening on :${PORT} — stop it, or run with PORT=9100"
+fi
+
 echo "starting TaxiServer on :${PORT}"
 PORT="$PORT" "$BINARY" > /tmp/taxiserver-smoke.log 2>&1 &
 SERVER_PID=$!
@@ -49,6 +58,8 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 curl -fsS "$BASE/health" >/dev/null || fail "server never became healthy"
+kill -0 "$SERVER_PID" 2>/dev/null || fail "the server we started is gone, but :${PORT} is answering"
+
 
 echo
 echo "checks"
@@ -127,6 +138,24 @@ CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/v1/auth/login" \
 pass "email is normalised, so capitals and spaces are the same account"
 
 AUTH=(-H "authorization: bearer $TOKEN")
+
+# ------------------------------------------------------------------------ me
+# The account screen reads this and nothing else, so the three fields it draws
+# have to survive the round trip.
+
+ME=$(curl -fsS "${AUTH[@]}" "$BASE/v1/me")
+[ "$(jq -r .email <<<"$ME")" = "$EMAIL" ] || fail "/v1/me returned the wrong email"
+SINCE=$(jq -r .memberSince <<<"$ME")
+case "$SINCE" in
+  [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*Z) ;;
+  *) fail "/v1/me gave memberSince as '$SINCE', which is not ISO 8601" ;;
+esac
+pass "/v1/me names the account and when it was opened"
+
+# The one field that must never appear, whatever else changes here.
+jq -e 'has("passwordHash") or has("password")' <<<"$ME" >/dev/null \
+  && fail "/v1/me leaked password material"
+pass "/v1/me carries no password material"
 
 # -------------------------------------------------------------- availability
 

@@ -18,6 +18,13 @@ struct SessionResponse: Decodable {
     let expiresInSeconds: Int
     let accountID: String
     let email: String
+    /// When this account was opened, for the account screen to show.
+    ///
+    /// Optional because the app and the server ship separately: a build of the
+    /// app that insisted on this field could not sign in at all against a
+    /// server deployed before the field existed, which is a steep price for one
+    /// line of grey text.
+    let memberSince: Date?
 }
 
 protocol AuthService: Sendable {
@@ -73,7 +80,7 @@ struct HTTPAuthService: AuthService {
                 ?? "The ride service returned \(status)."
             throw RideServiceError.rejected(status: status, reason: reason)
         }
-        return try JSONDecoder().decode(SessionResponse.self, from: data)
+        return try Wire.decoder.decode(SessionResponse.self, from: data)
     }
 }
 
@@ -97,7 +104,8 @@ struct StubAuthService: AuthService {
     private func reply(_ email: String) throws -> SessionResponse {
         if let failure { throw failure }
         return SessionResponse(token: "stub-token", expiresInSeconds: 86_400,
-                               accountID: "acct_stub", email: email)
+                               accountID: "acct_stub", email: email,
+                               memberSince: Date(timeIntervalSince1970: 1_780_000_000))
     }
 }
 
@@ -113,6 +121,7 @@ struct StubAuthService: AuthService {
 final class Session {
     private(set) var token: String?
     private(set) var email: String?
+    private(set) var memberSince: Date?
     /// True once the stored token has been checked against the server, or once
     /// we know there isn't one. Until then the app shows a splash rather than
     /// flashing the login screen at someone who is already signed in.
@@ -120,8 +129,10 @@ final class Session {
 
     var isSignedIn: Bool { token != nil }
 
-    init(token: String? = nil) {
+    init(token: String? = nil, email: String? = nil, memberSince: Date? = nil) {
         self.token = token ?? KeychainItem.sessionToken.read()
+        self.email = email
+        self.memberSince = memberSince
         self.isResolved = (token != nil)
     }
 
@@ -130,6 +141,7 @@ final class Session {
         try? KeychainItem.sessionToken.save(response.token)
         token = response.token
         email = response.email
+        memberSince = response.memberSince
         isResolved = true
     }
 
@@ -142,6 +154,7 @@ final class Session {
         KeychainItem.sessionToken.delete()
         token = nil
         email = nil
+        memberSince = nil
         isResolved = true
     }
 
@@ -160,6 +173,7 @@ final class Session {
         do {
             let response = try await service.me(token: token)
             email = response.email
+            memberSince = response.memberSince
         } catch RideServiceError.rejected {
             signOut()
         } catch {

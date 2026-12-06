@@ -11,7 +11,6 @@ import SwiftUI
 /// flow. Every other screen pushes onto `path` rather than managing its own
 /// `isPresented` flag, so "start over" is one line: `path = []`.
 struct ContentView: View {
-    @Environment(Session.self) private var session
     @State private var booking = Booking()
     @State private var path: [Route] = []
 
@@ -41,17 +40,15 @@ struct ContentView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        if let email = session.email {
-                            Text(email)
-                        }
-                        Button("Your rides", systemImage: "clock.arrow.circlepath") {
-                            path.append(.history)
-                        }
-                        Button("Sign out", role: .destructive) { session.signOut() }
+                    // One button to one screen. What used to be a menu of
+                    // three items is now a place that can hold more without
+                    // becoming a list of unrelated verbs under a chevron.
+                    Button {
+                        path.append(.account)
                     } label: {
                         Image(systemName: "person.crop.circle")
                     }
+                    .accessibilityLabel("Account")
                 }
             }
         }
@@ -145,6 +142,9 @@ struct ContentView: View {
         case .driverComing: DriverComingPage(path: $path)
         case .ride:         RidePage(path: $path)
         case .history:      HistoryPage()
+        case .account:      AccountPage()
+        case .payment:      PaymentPage()
+        case .help:         HelpPage()
         case .lifecycle:    LifecycleScreen()
         }
     }

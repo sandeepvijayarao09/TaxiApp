@@ -32,6 +32,10 @@ struct SessionResponse: Content {
     let expiresInSeconds: Int
     let accountID: String
     let email: String
+    /// When the account was opened. The app's account screen is the only
+    /// caller that wants it, and it would otherwise need a second endpoint to
+    /// learn one date the server already had in hand.
+    let memberSince: Date
 }
 
 // MARK: - Quotes
