@@ -157,6 +157,58 @@ jq -e 'has("passwordHash") or has("password")' <<<"$ME" >/dev/null \
   && fail "/v1/me leaked password material"
 pass "/v1/me carries no password material"
 
+[ "$(jq -r '.displayName // "absent"' <<<"$ME")" = "absent" ] \
+  || fail "a new account already has a display name"
+pass "a new account has no name until it says one"
+
+# -------------------------------------------------------------- display name
+# The one thing about an account a rider can change. The id comes from the
+# token, so there is no field here to point at somebody else's account.
+
+NAMED=$(curl -fsS -X PATCH "${AUTH[@]}" "$BASE/v1/me" \
+  -H 'content-type: application/json' --data-raw '{"displayName":"  Sandeep V  "}')
+[ "$(jq -r .displayName <<<"$NAMED")" = "Sandeep V" ] \
+  || fail "the name came back as '$(jq -r .displayName <<<"$NAMED")'"
+pass "a name is trimmed and kept"
+
+[ "$(jq -r .displayName <<<"$(curl -fsS "${AUTH[@]}" "$BASE/v1/me")")" = "Sandeep V" ] \
+  || fail "the name did not survive to the next request"
+pass "the name is still there on the next request"
+
+# Logging in again must find the same account, not a copy without the name.
+RELOGIN=$(curl -fsS -X POST "$BASE/v1/auth/login" -H 'content-type: application/json' \
+  --data-raw "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}")
+[ "$(jq -r .displayName <<<"$RELOGIN")" = "Sandeep V" ] \
+  || fail "signing in again lost the name"
+pass "signing in again returns the name"
+
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "${AUTH[@]}" "$BASE/v1/me" \
+  -H 'content-type: application/json' \
+  --data-raw "{\"displayName\":\"$(printf 'x%.0s' $(seq 61))\"}")
+[ "$CODE" = "400" ] || fail "a 61-character name returned $CODE, expected 400"
+pass "a name over 60 characters is 400"
+
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "${AUTH[@]}" "$BASE/v1/me" \
+  -H 'content-type: application/json' --data-raw '{"displayName":"Sam\nnot Sam"}')
+[ "$CODE" = "400" ] || fail "a name with a line break returned $CODE, expected 400"
+pass "a name with a line break is 400"
+
+# Still the old name: a rejected change must not be a half-applied one.
+[ "$(jq -r .displayName <<<"$(curl -fsS "${AUTH[@]}" "$BASE/v1/me")")" = "Sandeep V" ] \
+  || fail "a rejected rename changed the name anyway"
+pass "a rejected name leaves the old one alone"
+
+CLEARED=$(curl -fsS -X PATCH "${AUTH[@]}" "$BASE/v1/me" \
+  -H 'content-type: application/json' --data-raw '{"displayName":"   "}')
+[ "$(jq -r '.displayName // "absent"' <<<"$CLEARED")" = "absent" ] \
+  || fail "a blank name did not clear it"
+pass "a blank name clears it"
+
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "$BASE/v1/me" \
+  -H 'content-type: application/json' --data-raw '{"displayName":"Nobody"}')
+[ "$CODE" = "401" ] || fail "renaming without a token returned $CODE, expected 401"
+pass "renaming needs a token"
+
 # -------------------------------------------------------------- availability
 
 AVAIL=$(curl -fsS "${AUTH[@]}" "$BASE/v1/drivers/nearby?lat=37.3297&lon=-121.9024&class=single")

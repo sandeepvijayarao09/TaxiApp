@@ -18,6 +18,9 @@ struct SessionResponse: Decodable {
     let expiresInSeconds: Int
     let accountID: String
     let email: String
+    /// What the rider is called, when they have said so. Absent rather than
+    /// empty when they have not, because "" is a name somebody chose.
+    let displayName: String?
     /// When this account was opened, for the account screen to show.
     ///
     /// Optional because the app and the server ship separately: a build of the
@@ -32,6 +35,8 @@ protocol AuthService: Sendable {
     func login(email: String, password: String) async throws -> SessionResponse
     /// Confirms a stored token is still good, and says who it belongs to.
     func me(token: String) async throws -> SessionResponse
+    /// Sets what the rider would like to be called; nil or blank clears it.
+    func rename(to name: String?, token: String) async throws -> SessionResponse
 }
 
 /// Talks to TaxiServer's `/v1/auth` endpoints.
@@ -54,6 +59,19 @@ struct HTTPAuthService: AuthService {
     func me(token: String) async throws -> SessionResponse {
         var request = URLRequest(url: baseURL.appending(path: "v1/me"))
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return try await perform(request)
+    }
+
+    func rename(to name: String?, token: String) async throws -> SessionResponse {
+        struct Update: Encodable { let displayName: String }
+        // Always a string, never an absent key: on the server a missing field
+        // means "leave it alone", and clearing a name has to be something the
+        // app can actually say.
+        var request = URLRequest(url: baseURL.appending(path: "v1/me"))
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONEncoder().encode(Update(displayName: name ?? ""))
         return try await perform(request)
     }
 
@@ -101,10 +119,15 @@ struct StubAuthService: AuthService {
         try reply("rider@example.com")
     }
 
-    private func reply(_ email: String) throws -> SessionResponse {
+    func rename(to name: String?, token: String) async throws -> SessionResponse {
+        try reply("rider@example.com", named: name)
+    }
+
+    private func reply(_ email: String, named name: String? = nil) throws -> SessionResponse {
         if let failure { throw failure }
         return SessionResponse(token: "stub-token", expiresInSeconds: 86_400,
                                accountID: "acct_stub", email: email,
+                               displayName: name,
                                memberSince: Date(timeIntervalSince1970: 1_780_000_000))
     }
 }
@@ -121,6 +144,7 @@ struct StubAuthService: AuthService {
 final class Session {
     private(set) var token: String?
     private(set) var email: String?
+    private(set) var displayName: String?
     private(set) var memberSince: Date?
     /// True once the stored token has been checked against the server, or once
     /// we know there isn't one. Until then the app shows a splash rather than
@@ -129,9 +153,13 @@ final class Session {
 
     var isSignedIn: Bool { token != nil }
 
-    init(token: String? = nil, email: String? = nil, memberSince: Date? = nil) {
+    init(token: String? = nil,
+         email: String? = nil,
+         displayName: String? = nil,
+         memberSince: Date? = nil) {
         self.token = token ?? KeychainItem.sessionToken.read()
         self.email = email
+        self.displayName = displayName
         self.memberSince = memberSince
         self.isResolved = (token != nil)
     }
@@ -141,6 +169,7 @@ final class Session {
         try? KeychainItem.sessionToken.save(response.token)
         token = response.token
         email = response.email
+        displayName = response.displayName
         memberSince = response.memberSince
         isResolved = true
     }
@@ -150,10 +179,19 @@ final class Session {
     /// Only locally: this server cannot revoke a token before it expires, so
     /// signing out here does not invalidate a copy taken from the device. That
     /// is the honest limitation of signing tokens with no denylist behind them.
+    /// Takes the server's word for who this account is, after a call that
+    /// returns the account rather than a new token.
+    func adopt(_ response: SessionResponse) {
+        email = response.email
+        displayName = response.displayName
+        memberSince = response.memberSince
+    }
+
     func signOut() {
         KeychainItem.sessionToken.delete()
         token = nil
         email = nil
+        displayName = nil
         memberSince = nil
         isResolved = true
     }
@@ -172,8 +210,7 @@ final class Session {
         }
         do {
             let response = try await service.me(token: token)
-            email = response.email
-            memberSince = response.memberSince
+            adopt(response)
         } catch RideServiceError.rejected {
             signOut()
         } catch {

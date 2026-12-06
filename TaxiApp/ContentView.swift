@@ -143,6 +143,7 @@ struct ContentView: View {
         case .ride:         RidePage(path: $path)
         case .history:      HistoryPage()
         case .account:      AccountPage()
+        case .profile:      ProfilePage()
         case .payment:      PaymentPage()
         case .help:         HelpPage()
         case .lifecycle:    LifecycleScreen()

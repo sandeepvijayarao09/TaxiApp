@@ -34,6 +34,13 @@ import RideKit
 struct Account: Codable, Sendable {
     let id: String
     let email: String
+    /// What the rider would like to be called, if they have said.
+    ///
+    /// Optional, and nothing depends on it: an account is identified by its
+    /// email and its id, and a name is a courtesy. Not collected at sign-up
+    /// either — a registration form that demands a real name before it will
+    /// let you book a taxi is asking for something it does not need.
+    var displayName: String?
     /// Bcrypt output: salt and cost live inside the string, so there is no
     /// separate salt column to forget to populate.
     let passwordHash: String
@@ -50,12 +57,13 @@ enum AuthError: Error, AbortError {
     case badCredentials
     case weakPassword(String)
     case malformedEmail
+    case badName(String)
 
     var status: HTTPResponseStatus {
         switch self {
         case .emailTaken: .conflict
         case .badCredentials: .unauthorized
-        case .weakPassword, .malformedEmail: .badRequest
+        case .weakPassword, .malformedEmail, .badName: .badRequest
         }
     }
 
@@ -65,6 +73,7 @@ enum AuthError: Error, AbortError {
         case .badCredentials: "email or password is wrong"
         case .weakPassword(let why): why
         case .malformedEmail: "that does not look like an email address"
+        case .badName(let why): why
         }
     }
 }
@@ -100,6 +109,7 @@ actor Accounts {
         let account = Account(
             id: "acct_" + UUID().uuidString,
             email: email,
+            displayName: nil,
             passwordHash: try Bcrypt.hash(password),
             createdAt: Date()
         )
@@ -124,6 +134,40 @@ actor Accounts {
     }
 
     func account(id: String) -> Account? { byID[id] }
+
+    /// Sets, or clears, what an account is called.
+    ///
+    /// Blank clears it rather than failing: the rider who typed a name and
+    /// wants it gone needs a way to say so, and an empty field is how people
+    /// say it. The cap is on characters rather than bytes, because a name in
+    /// an alphabet that costs three bytes a letter is not a longer name.
+    func rename(id: String, to raw: String?) throws -> Account {
+        guard var account = byID[id] else { throw AuthError.badCredentials }
+
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name: String?
+        if trimmed.isEmpty {
+            name = nil
+        } else {
+            guard trimmed.count <= 60 else {
+                throw AuthError.badName("a name must be 60 characters or fewer")
+            }
+            // Newlines and control characters have no business in a name and
+            // every business in a log-injection or a broken layout.
+            guard !trimmed.unicodeScalars.contains(where: {
+                CharacterSet.controlCharacters.contains($0)
+            }) else {
+                throw AuthError.badName("a name cannot contain line breaks")
+            }
+            name = trimmed
+        }
+
+        account.displayName = name
+        // Both indexes hold copies of the struct, so both have to be told.
+        byID[account.id] = account
+        byEmail[account.email] = account
+        return account
+    }
 
     func count() -> Int { byID.count }
 

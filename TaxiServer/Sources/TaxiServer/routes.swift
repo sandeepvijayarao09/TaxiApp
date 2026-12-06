@@ -73,6 +73,21 @@ func routes(_ app: Application, store: Store, accounts: Accounts, signer: Signer
         }
         return SessionResponse(token: "", expiresInSeconds: 0,
                                accountID: account.id, email: account.email,
+                               displayName: account.displayName,
+                               memberSince: account.createdAt)
+    }
+
+    // PATCH /v1/me — what the rider would like to be called.
+    //
+    // The id comes from the token and nowhere else, so this endpoint cannot
+    // be pointed at somebody else's account however it is called.
+    auth.patch("me") { req async throws -> SessionResponse in
+        let id = try req.accountID()
+        let body = try req.content.decode(ProfileUpdate.self)
+        let account = try await accounts.rename(id: id, to: body.displayName)
+        return SessionResponse(token: "", expiresInSeconds: 0,
+                               accountID: account.id, email: account.email,
+                               displayName: account.displayName,
                                memberSince: account.createdAt)
     }
 
@@ -226,6 +241,7 @@ private func session(for account: Account, signer: Signer) throws -> SessionResp
         expiresInSeconds: Int(sessionLifetime),
         accountID: account.id,
         email: account.email,
+        displayName: account.displayName,
         memberSince: account.createdAt
     )
 }

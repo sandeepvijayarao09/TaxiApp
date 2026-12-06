@@ -41,5 +41,13 @@ struct RootView: View {
             }
         }
         .task { await session.confirm(using: auth) }
+        // The photo lives on the device rather than with the account, so
+        // nothing else would take it away: without this, the next person to
+        // sign in on this phone inherits the last one's face. The one place
+        // that sees every sign-out, including the ones forced by a rejected
+        // token deep in a ride screen.
+        .onChange(of: session.isSignedIn) { wasSignedIn, isSignedIn in
+            if wasSignedIn, !isSignedIn { ProfilePicture.shared.clear() }
+        }
     }
 }

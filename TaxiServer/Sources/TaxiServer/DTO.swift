@@ -32,10 +32,21 @@ struct SessionResponse: Content {
     let expiresInSeconds: Int
     let accountID: String
     let email: String
+    /// What the rider is called, when they have said. Absent, not empty, when
+    /// they have not: "" would be a name they chose.
+    let displayName: String?
     /// When the account was opened. The app's account screen is the only
     /// caller that wants it, and it would otherwise need a second endpoint to
     /// learn one date the server already had in hand.
     let memberSince: Date
+}
+
+/// `PATCH /v1/me`
+///
+/// One field, and it is optional twice over: absent means "leave it alone",
+/// present and blank means "clear it".
+struct ProfileUpdate: Content {
+    var displayName: String?
 }
 
 // MARK: - Quotes

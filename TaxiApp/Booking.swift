@@ -37,6 +37,7 @@ enum Route: Hashable {
     case ride
     case history
     case account
+    case profile
     case payment
     case help
     case lifecycle

@@ -19,9 +19,16 @@ struct AccountPage: View {
 
     @State private var confirmingSignOut = false
 
+    private var picture = ProfilePicture.shared
+
     var body: some View {
         List {
-            Section { identity }
+            Section {
+                // The header is the way in to editing it. A separate "Edit
+                // profile" row below the thing it edits is a row that exists
+                // because the header was not tappable.
+                NavigationLink(value: Route.profile) { identity }
+            }
 
             Section("Rides") {
                 link("Your rides", "clock.arrow.circlepath", to: .history)
@@ -63,35 +70,37 @@ struct AccountPage: View {
 
     private var identity: some View {
         HStack(spacing: 14) {
-            // An initial, not a photo: the server stores no name and no
-            // avatar, and a grey silhouette in a circle says nothing at all.
-            Text(initial)
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 52, height: 52)
-                .background(Circle().fill(.tint))
+            Avatar(image: picture.image,
+                   initial: ProfilePage.initial(name: session.displayName,
+                                                email: session.email),
+                   side: 52)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(session.email ?? "Signed in")
+                // The name when there is one, the address when there is not:
+                // an account with no name should look like an account, not
+                // like a line of missing text above an email.
+                Text(session.displayName ?? session.email ?? "Signed in")
                     .font(.headline)
                     .lineLimit(1)
                     .truncationMode(.middle)
 
+                if session.displayName != nil, let email = session.email {
+                    Text(email)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
                 if let since = session.memberSince {
                     Text("Member since \(since.formatted(.dateTime.month(.wide).year()))")
-                        .font(.subheadline)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
         }
         .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
-    }
-
-    /// The first letter of the email, which is the only name this app has.
-    private var initial: String {
-        let letter = session.email?.first.map(String.init) ?? "?"
-        return letter.uppercased()
     }
 
     // MARK: Rows
@@ -137,6 +146,7 @@ struct AccountPage: View {
     }
     .environment(Session(token: "preview-token",
                          email: "rider@example.com",
+                         displayName: "Sandeep",
                          memberSince: Date(timeIntervalSince1970: 1_780_000_000)))
     .environment(Booking())
 }
