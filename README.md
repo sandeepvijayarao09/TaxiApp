@@ -163,6 +163,16 @@ goes green over failing tests.
 
 ## Deliberately not done
 
+- **A ride nobody can serve waits forever.** Matching runs in exactly one
+  place, `Store.createRide`. A ride created when no car is free is stored as
+  `requested` and nothing ever looks at it again — releasing a car on cancel or
+  completion does not re-run the dispatcher. The app handles its own half of
+  this, showing a "no cars" screen with a Try again button, but each tap creates
+  another abandoned ride. Measured against a live server: with the three
+  `single` cars busy, five taps leave five `requested` rides, and all five are
+  still `requested` after a car frees up. The fix is a queue the dispatcher
+  drains whenever a car becomes available, which is where the genuinely hard
+  problems in dispatch start.
 - **No persistence.** Rides live in memory. Swapping in Postgres is a change to
   `Store.swift` and nothing else, because nothing outside it touches the data.
 - **No authentication.** Anyone who can reach the server can move anyone's ride.
