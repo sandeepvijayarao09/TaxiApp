@@ -22,17 +22,8 @@ struct RidePage: View {
 
     @State private var stepIndex = 0
     @State private var secondsRemaining = 0
-    @State private var totalSeconds = 0
-    @State private var confirmingEnd = false
 
     private var steps: [RouteStep] { booking.trip?.steps ?? [] }
-
-    /// How far along the journey is, 0 to 1. Guarded because a zero-length trip
-    /// would divide by zero on the first frame.
-    private var progress: Double {
-        guard totalSeconds > 0 else { return 0 }
-        return Double(totalSeconds - secondsRemaining) / Double(totalSeconds)
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,7 +31,6 @@ struct RidePage: View {
             nextTurn
             footer
         }
-        .background(Brand.canvas)
         .navigationTitle("On the way")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden()
@@ -51,11 +41,10 @@ struct RidePage: View {
     private var map: some View {
         if let trip = booking.trip {
             Map {
-                Marker("You", coordinate: trip.start).tint(Brand.primary)
-                Marker(booking.destination, coordinate: trip.end).tint(Brand.danger)
+                Marker("You", coordinate: trip.start).tint(.blue)
+                Marker(booking.destination, coordinate: trip.end).tint(.red)
                 if !trip.shape.isEmpty {
-                    MapPolyline(coordinates: trip.shape)
-                        .stroke(Brand.primary, style: .init(lineWidth: 7, lineCap: .round, lineJoin: .round))
+                    MapPolyline(coordinates: trip.shape).stroke(.blue, lineWidth: 6)
                 }
             }
             .frame(maxHeight: .infinity)
@@ -64,90 +53,41 @@ struct RidePage: View {
         }
     }
 
-    /// The navigation banner. Green, because it is the one instruction the
-    /// rider is meant to act on, and nothing else on this screen is green.
     private var nextTurn: some View {
-        let arriving = !steps.indices.contains(stepIndex)
-
-        return HStack(spacing: Space.l) {
-            Image(systemName: arriving ? "flag.checkered" : "arrow.turn.up.right")
-                .iconBadge(arriving ? Brand.success : Brand.primary, size: 44)
-
+        HStack(spacing: 14) {
+            Image(systemName: "arrow.turn.up.right")
+                .font(.title2)
+                .frame(width: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text(arriving ? "Arriving" : "Next turn")
-                    .font(.caption2.weight(.bold))
-                    .tracking(0.8)
-                    .foregroundStyle(.secondary)
-                Text(arriving ? "You're nearly there" : steps[stepIndex].instruction)
+                Text("Next turn").font(.caption2).foregroundStyle(.secondary)
+                Text(steps.indices.contains(stepIndex) ? steps[stepIndex].instruction : "Arriving")
                     .font(.headline)
                     .lineLimit(2)
             }
-
-            Spacer(minLength: Space.s)
-
-            if !arriving {
+            Spacer()
+            if steps.indices.contains(stepIndex) {
                 Text("\(Int(steps[stepIndex].meters)) m")
-                    .font(.subheadline.weight(.bold).monospacedDigit())
-                    .foregroundStyle(Brand.primary)
-                    .padding(.horizontal, Space.m)
-                    .padding(.vertical, Space.s)
-                    .background(Capsule().fill(Brand.primary.opacity(0.12)))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
         }
-        .padding(Space.l)
-        .background(.regularMaterial)
-        .overlay(alignment: .top) { Divider() }
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: stepIndex)
+        .padding()
+        .background(.ultraThinMaterial)
     }
 
     private var footer: some View {
-        VStack(spacing: Space.m) {
-            progressBar
-
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(arrivalText)
-                        .font(.title3.weight(.bold))
-                        .monospacedDigit()
-                        .foregroundStyle(secondsRemaining > 0 ? .primary : Brand.success)
-                    Text("to \(booking.destination)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-
-                Button("End ride") { confirmingEnd = true }
-                    .buttonStyle(SecondaryButton(tint: Brand.danger))
-                    .frame(maxWidth: 130)
-                    // Anchored to the button for the same reason as the
-                    // cancel dialog on the previous screen.
-                    .confirmationDialog("End this ride?",
-                                        isPresented: $confirmingEnd,
-                                        titleVisibility: .visible) {
-                        Button("End ride", role: .destructive) { Task { await endRide() } }
-                        Button("Stay in the car", role: .cancel) {}
-                    }
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(arrivalText).font(.title3.bold()).monospacedDigit()
+                Text("to \(booking.destination)").font(.caption).foregroundStyle(.secondary)
             }
-        }
-        .padding(Space.l)
-    }
-
-    /// A thin capsule rather than a `ProgressView`, so it can carry the brand
-    /// gradient and animate smoothly as the countdown ticks.
-    private var progressBar: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color(.systemGray5))
-                Capsule()
-                    .fill(Brand.primaryGradient)
-                    .frame(width: max(6, geometry.size.width * progress))
+            Spacer()
+            Button("End ride", role: .destructive) {
+                Task { await endRide() }
             }
+            .buttonStyle(.borderedProminent)
         }
-        .frame(height: 6)
-        .animation(.easeInOut(duration: 0.6), value: progress)
+        .padding()
     }
 
     private var arrivalText: String {
@@ -177,7 +117,6 @@ struct RidePage: View {
     /// so the demo finishes rather than running for a quarter of an hour.
     private func drive() async {
         secondsRemaining = Int(booking.trip?.seconds ?? 0)
-        totalSeconds = secondsRemaining
         let tick = Duration.seconds(1)
         var sinceStep = Duration.zero
 
