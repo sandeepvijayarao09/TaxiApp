@@ -26,6 +26,17 @@ final class LocationProvider {
 
     private(set) var status: Status = .idle
 
+    /// Whether a fix can be taken without putting a permission alert on
+    /// screen. Reading the status does not prompt; starting the updates does,
+    /// which is the whole distinction a screen needs to decide whether it may
+    /// help itself or has to ask.
+    var isAuthorized: Bool {
+        switch CLLocationManager().authorizationStatus {
+        case .authorizedAlways, .authorizedWhenInUse: true
+        default: false
+        }
+    }
+
     /// The rider's position, and the best name we can put on it.
     ///
     /// Returns nil rather than throwing on refusal: being asked for your

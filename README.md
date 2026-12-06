@@ -19,7 +19,13 @@ Home ──▶ Search ──▶ Results ──▶ Confirmation ──▶ Finding
                                    Ride ◀── Driver on the way
 ```
 
-Tap **Use my location** and the app takes a fix and names the place it is
+The home screen carries a map with a pin on where you are. It does not ask for
+location permission on sight — a prompt that fires the moment an app opens is
+the one every rider has learned to refuse, and a refusal is sticky — so the
+card waits to be asked unless permission is already granted. Tapping it opens
+the planner with that place as the pickup.
+
+Tap **Use my location** there and the app takes a fix and names the place it is
 standing in. Type a destination and suggestions appear as you type; pick one,
 and the app geocodes it, asks for a driving route, prices three ride types
 against that route's real distance and duration, and draws the route on the
@@ -72,6 +78,7 @@ TaxiApp/                 SwiftUI client, iOS 26+
   RideService.swift      The only file that talks to the server
   LocationProvider.swift Where the rider is, once, on request
   DestinationSearch.swift Suggestions as you type
+  CurrentLocationMap.swift The home screen's map, and when it may ask
   HistoryPage.swift      Everything this account has booked
   Keychain.swift         Where the session token lives
   Booking.swift          One @Observable object; the screens share it

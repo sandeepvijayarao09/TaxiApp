@@ -24,6 +24,10 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     searchBar
                     scheduleToggle
+                    CurrentLocationMap { name in
+                        booking.start = name
+                        path.append(.search)
+                    }
                     recents
                     sponsored
                     NavigationLink("UIKit lifecycle demo", value: Route.lifecycle)
