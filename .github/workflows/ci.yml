@@ -1,11 +1,14 @@
 # CI for TaxiApp — the iOS client and the TaxiServer dispatch API.
 #
-# Two jobs, run in parallel because neither needs the other:
+# Three jobs, run in parallel because none needs the others:
 #
-#   server  Linux, in the official Swift image. Builds, runs the domain tests,
-#           then starts the server and drives a whole ride through it over HTTP.
-#   app     macOS on the Xcode 27 runner. Builds and runs the unit tests on a
-#           simulator it discovers at run time.
+#   server   Linux, in the official Swift image. Builds, runs the domain tests,
+#            then starts the server and drives a whole ride through it over HTTP.
+#   app      macOS on the Xcode 27 runner. Builds and runs the unit tests on a
+#            simulator it discovers at run time.
+#   release  The same app, archived in Release. Debug and Release are different
+#            compilers in every way that matters, and this is also where the
+#            debug symbols come from.
 #
 # The UI tests are deliberately left out: the two template ones take ~38 seconds
 # against ~0.01 for all 13 unit tests, and they test Apple's code, not ours. Add
@@ -65,9 +68,14 @@ jobs:
 
   app:
     name: App
-    # `xcode-27`, not `macos-latest`. macos-latest is the macOS 26 image with
-    # Xcode 26.x, whose iOS SDK cannot build this project's 27.2 deployment
-    # target. This label is Apple Silicon only.
+    # `xcode-27`, not `macos-latest`. This was once a hard requirement: the
+    # deployment target was 27.2 and the macos-latest image ships Xcode 26.x,
+    # whose iOS SDK could not build it. The target is 26.0 now (28ecf1f), so
+    # macos-latest would most likely work and this pin is no longer load
+    # bearing — it is kept because the newest SDK is what the app is developed
+    # against, and a runner that silently drifts a major version behind the
+    # laptop is a way to find out about SDK differences from a user instead of
+    # from CI. This label is Apple Silicon only.
     runs-on: xcode-27
     timeout-minutes: 30
 
@@ -81,10 +89,14 @@ jobs:
 
       # Never hardcode a simulator name, and never take the first one in the
       # list either — that was the first version of this step, and it failed.
-      # The runner carries iOS 27.0, 27.1 and 27.2 runtimes side by side, the
-      # list came back 27.0 first, and this project's deployment target is 27.2,
-      # so xcodebuild rejected every destination and exited 70 in 13 seconds.
-      # It worked on a laptop that happens to have only 27.2 installed.
+      # The history, because it is the reason this step is 30 lines and not
+      # one: the runner carries iOS 27.0, 27.1 and 27.2 runtimes side by side,
+      # the list came back 27.0 first, and the deployment target was 27.2 at
+      # the time, so xcodebuild rejected every destination and exited 70 in 13
+      # seconds. It passed on a laptop that happened to have only 27.2
+      # installed. The target is 26.0 today, so that exact failure can no
+      # longer happen — but the next one like it can, which is why the step
+      # still reads the target rather than trusting it.
       #
       # So: sort by runtime version and take the newest, and if even that is
       # older than the deployment target, say both numbers rather than making
@@ -151,3 +163,57 @@ jobs:
           name: xcresult
           path: TestResults.xcresult
           retention-days: 7
+
+  # Everything above builds Debug. That is a blind spot: Release turns the
+  # optimiser on, strips dead code and compiles `assert` out, so it fails in
+  # ways Debug cannot — and it fails for the first time on the day you try to
+  # ship, which is the worst day to find out.
+  #
+  # Unsigned, deliberately. Signing needs an Apple Developer account and
+  # certificates in the repo's secrets, and neither exists here. So this job
+  # stops one step short of an IPA: it proves the app compiles and archives
+  # under Release and produces usable symbols. Exporting a signed IPA and
+  # uploading to TestFlight is the next step, and it is not done.
+  release:
+    name: Release archive
+    runs-on: xcode-27
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure xcbeautify
+        run: command -v xcbeautify || brew install xcbeautify
+
+      - name: Archive, unsigned
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project TaxiApp.xcodeproj \
+            -scheme TaxiApp \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/TaxiApp.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            | xcbeautify --renderer github-actions
+
+      # A crash report is a list of addresses until it meets the dSYM for the
+      # exact binary that produced it — matched by UUID, not by version number
+      # or by date. Printing the UUID here is what makes the artifact below
+      # worth keeping: it says which build these symbols can speak for.
+      - name: Check the symbols
+        run: |
+          DSYM="$RUNNER_TEMP/TaxiApp.xcarchive/dSYMs/TaxiApp.app.dSYM"
+          if [ ! -d "$DSYM" ]; then
+            echo "::error::the archive carries no dSYM, so a crash from this build could not be read"
+            ls -R "$RUNNER_TEMP/TaxiApp.xcarchive"
+            exit 1
+          fi
+          dwarfdump --uuid "$DSYM"
+
+      - name: Upload dSYM
+        uses: actions/upload-artifact@v4
+        with:
+          name: dSYM
+          path: ${{ runner.temp }}/TaxiApp.xcarchive/dSYMs
+          retention-days: 14
