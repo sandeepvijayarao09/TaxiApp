@@ -1,0 +1,126 @@
+# CI for TaxiApp — the iOS client and the TaxiServer dispatch API.
+#
+# Two jobs, run in parallel because neither needs the other:
+#
+#   server  Linux, in the official Swift image. Builds, runs the domain tests,
+#           then starts the server and drives a whole ride through it over HTTP.
+#   app     macOS on the Xcode 27 runner. Builds and runs the unit tests on a
+#           simulator it discovers at run time.
+#
+# The UI tests are deliberately left out: the two template ones take ~38 seconds
+# against ~0.01 for all 13 unit tests, and they test Apple's code, not ours. Add
+# them back as a separate, slower job when there are UI tests worth running.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A second push to the same branch cancels the first. Without this, a busy
+# afternoon queues builds for commits nobody cares about any more.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Server
+    runs-on: ubuntu-latest
+    # Pinned, not `swift:latest`: a toolchain that changes under you turns a
+    # green build red with no commit to blame.
+    container: swift:6.4.3-noble
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: TaxiServer
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install smoke-test tools
+        run: apt-get update && apt-get install -y --no-install-recommends curl jq
+
+      # Keyed on Package.resolved, so the cache is thrown away exactly when a
+      # dependency version changes and not one commit sooner.
+      - name: Cache SwiftPM build
+        uses: actions/cache@v4
+        with:
+          path: TaxiServer/.build
+          key: spm-${{ runner.os }}-${{ hashFiles('TaxiServer/Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+
+      - name: Build
+        run: swift build --build-tests
+
+      - name: Domain tests
+        run: swift test
+
+      # Unit tests prove the state machine is right. This proves it is wired to
+      # the routes and that an illegal transition is a 409, not a 500.
+      - name: API smoke test
+        run: ./Scripts/smoke.sh
+
+  app:
+    name: App
+    # `xcode-27`, not `macos-latest`. macos-latest is the macOS 26 image with
+    # Xcode 26.x, whose iOS SDK cannot build this project's 27.2 deployment
+    # target. This label is Apple Silicon only.
+    runs-on: xcode-27
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      # Never hardcode a simulator name. "iPhone 17 Pro" exists on one machine
+      # and not the next, and xcodebuild's failure for a missing destination is
+      # `Supported platforms ... is empty`, which says nothing useful. Discover
+      # one, and fail loudly and early when there is none.
+      - name: Pick a simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available --json \
+            | jq -r '[.devices[][] | select(.isAvailable and (.name | startswith("iPhone")))][0].udid // empty')
+          if [ -z "$UDID" ]; then
+            echo "::error::no iPhone simulator on this runner"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          NAME=$(xcrun simctl list devices available --json \
+            | jq -r --arg u "$UDID" '[.devices[][] | select(.udid==$u)][0].name')
+          echo "Using $NAME ($UDID)"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+
+      # Preinstalled on most macOS images, but installing it explicitly costs a
+      # second and removes a way for this job to break on an image update.
+      - name: Ensure xcbeautify
+        run: command -v xcbeautify || brew install xcbeautify
+
+      - name: Build and test
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project TaxiApp.xcodeproj \
+            -scheme TaxiApp \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -only-testing:TaxiAppTests \
+            -resultBundlePath TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            | xcbeautify --renderer github-actions
+
+      # The .xcresult holds the failure messages, the logs and any attachments.
+      # Reading it beats re-running the job with more print statements.
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcresult
+          path: TestResults.xcresult
+          retention-days: 7

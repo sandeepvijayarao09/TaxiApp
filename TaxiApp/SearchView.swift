@@ -7,64 +7,72 @@
 
 import SwiftUI
 
+/// Collects the two place names and the rider count. It reads and writes the
+/// shared ``Booking``, so the schedule choice made on the home screen is already
+/// set when this screen opens.
 struct SearchView: View {
-    @State private var start = "Current location"
-    @State private var destination = ""
-    @State private var riders = 1
-    @State private var scheduleLater = false
-    @State private var rideTime = Date()
+    @Environment(Booking.self) private var booking
+    @Binding var path: [Route]
 
     var body: some View {
+        @Bindable var booking = booking
+
         VStack(alignment: .leading, spacing: 16) {
-            // Mini buttons
             HStack {
                 Button {
-                    scheduleLater.toggle()
+                    booking.scheduleLater.toggle()
                 } label: {
-                    Label(scheduleLater ? "Later" : "Now", systemImage: "clock")
+                    Label(booking.scheduleLater ? "Later" : "Now", systemImage: "clock")
                 }
                 .buttonStyle(.bordered)
 
                 Menu {
-                    ForEach(1...4, id: \.self) { n in
-                        Button("\(n) rider\(n > 1 ? "s" : "")") { riders = n }
+                    ForEach(1...4, id: \.self) { count in
+                        Button("\(count) rider\(count > 1 ? "s" : "")") { booking.riders = count }
                     }
                 } label: {
-                    Label("\(riders)", systemImage: "person.fill")
+                    Label("\(booking.riders)", systemImage: "person.fill")
                 }
                 .buttonStyle(.bordered)
             }
 
-            if scheduleLater {
-                DatePicker("Pickup time", selection: $rideTime, in: Date()...)
+            if booking.scheduleLater {
+                DatePicker("Pickup time", selection: $booking.pickupTime, in: Date()...)
             }
 
-            // Start and destination
-            TextField("Start", text: $start)
-                .padding()
-                .background(Color(.systemGray6))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-
-            TextField("Where to?", text: $destination)
-                .padding()
-                .background(Color(.systemGray6))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+            field("Start", text: $booking.start)
+            field("Where to?", text: $booking.destination)
 
             Spacer()
 
-            Button("Find rides") { }
-                .frame(maxWidth: .infinity)
-                .padding()
-                .background(destination.isEmpty ? Color.gray : Color.black)
-                .foregroundStyle(.white)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .disabled(destination.isEmpty)
+            Button {
+                path.append(.results)
+            } label: {
+                Text("Find rides")
+                    .frame(maxWidth: .infinity)
+                    .padding()
+                    .background(booking.canSearch ? Color.black : Color.gray)
+                    .foregroundStyle(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+            .disabled(!booking.canSearch)
         }
         .padding()
         .navigationTitle("Plan your ride")
     }
+
+    private func field(_ placeholder: String, text: Binding<String>) -> some View {
+        TextField(placeholder, text: text)
+            .textInputAutocapitalization(.words)
+            .autocorrectionDisabled()
+            .padding()
+            .background(Color(.systemGray6))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
 }
 
 #Preview {
-    NavigationStack { SearchView() }
+    @Previewable @State var path: [Route] = []
+    return NavigationStack { SearchView(path: $path) }
+        .environment(Booking())
 }
