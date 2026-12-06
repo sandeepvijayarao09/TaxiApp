@@ -17,8 +17,10 @@ import CoreLocation
 @Suite("Wire contract")
 struct AuthContractTests {
 
+    /// Encodes with the app's own encoder, not a fresh one, so that these
+    /// tests describe the bytes that really leave the device.
     private func json<T: Encodable>(_ value: T) throws -> [String: Any] {
-        let data = try JSONEncoder().encode(value)
+        let data = try Wire.encoder.encode(value)
         return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
@@ -36,6 +38,24 @@ struct AuthContractTests {
         #expect(body["vehicleClass"] == nil)
         #expect(body["riders"] == nil)
         #expect(body["quote"] as? String == "signed.quote")
+
+        // Absent, not null: a ride for now says nothing about a time.
+        #expect(body["scheduledFor"] == nil)
+    }
+
+    @Test("A ride booked for later sends the time as ISO-8601")
+    func scheduledRideSendsAnISO8601Date() throws {
+        // 2026-12-08T18:30:00Z. A bare number here is the bug this guards: the
+        // server reads it as a moment in 2001 and holds the ride for ever.
+        let when = Date(timeIntervalSince1970: 1_796_754_600)
+        let body = try json(CreateRide(
+            pickup: ServerCoordinate(CLLocationCoordinate2D(latitude: 37.3, longitude: -121.9)),
+            dropoff: ServerCoordinate(CLLocationCoordinate2D(latitude: 37.4, longitude: -121.9)),
+            pickupName: "Diridon", dropoffName: "SJC", quote: "signed.quote",
+            scheduledFor: when
+        ))
+
+        #expect(body["scheduledFor"] as? String == "2026-12-08T18:30:00Z")
     }
 
     @Test("A quote request sends the route, in the units the server expects")

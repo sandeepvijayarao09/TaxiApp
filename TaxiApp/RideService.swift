@@ -28,6 +28,15 @@ struct ServerCoordinate: Codable, Hashable {
         latitude = coordinate.latitude
         longitude = coordinate.longitude
     }
+
+    init(latitude: Double, longitude: Double) {
+        self.latitude = latitude
+        self.longitude = longitude
+    }
+
+    var clLocation: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
 }
 
 /// Mirrors `RideKit.RideState`. The raw values are the contract.
@@ -54,6 +63,10 @@ struct ServerDriver: Codable, Hashable {
     let vehicle: String
     let plate: String
     let rating: Double
+    /// Where the car is right now. The server moves it a step closer to the
+    /// pickup on every dispatcher tick, so re-reading the ride is what makes
+    /// it crawl across the rider's map.
+    let location: ServerCoordinate
 }
 
 /// Mirrors `RideKit.Ride`, minus the fields the app does not read.
@@ -64,6 +77,9 @@ struct ServerRide: Codable {
     let fareCents: Int
     let pickupName: String
     let dropoffName: String
+    /// Set only when the rider booked ahead. It is what tells the app that a
+    /// ride with no driver is waiting for its hour, rather than for a car.
+    var scheduledFor: Date? = nil
 }
 
 /// The server's `RideView`: a ride and, when assigned, its driver.
@@ -116,6 +132,10 @@ protocol RideService: Sendable {
     func quote(_ request: QuoteRequest) async throws -> QuoteResponse
     func createRide(_ request: CreateRide) async throws -> RideView
     func send(event: String, rideID: String) async throws -> RideView
+    /// Re-reads a ride. Used to follow the car in, since this server pushes
+    /// nothing — a real one would hold a socket open instead of being asked
+    /// the same question every two seconds.
+    func ride(id: String) async throws -> RideView
 }
 
 /// Asks the server what a journey costs.
@@ -156,6 +176,9 @@ struct CreateRide: Encodable {
     let pickupName: String
     let dropoffName: String
     let quote: String
+    /// When the rider wants collecting, or nil for now. A ride with a future
+    /// time is held unmatched by the server until it is due.
+    var scheduledFor: Date? = nil
 }
 
 /// Talks to TaxiServer over HTTP.
@@ -174,11 +197,6 @@ struct HTTPRideService: RideService {
     /// do not, and the app never calls those from here.
     var token: String? = KeychainItem.sessionToken.read()
 
-    private var decoder: JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
-    }
 
     func availability(near pickup: CLLocationCoordinate2D, vehicleClass: String) async throws -> ServerAvailability {
         var components = URLComponents(
@@ -209,6 +227,10 @@ struct HTTPRideService: RideService {
         )
     }
 
+    func ride(id: String) async throws -> RideView {
+        try await get(baseURL.appending(path: "v1/rides/\(id)"))
+    }
+
     // MARK: Plumbing
 
     private func get<T: Decodable>(_ url: URL) async throws -> T {
@@ -219,7 +241,7 @@ struct HTTPRideService: RideService {
         var request = authorised(URLRequest(url: url))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(body)
+        request.httpBody = try Wire.encoder.encode(body)
         return try await perform(request)
     }
 
@@ -247,11 +269,11 @@ struct HTTPRideService: RideService {
         guard (200..<300).contains(status) else {
             // The server's errors are already written for a person; show them
             // rather than inventing a worse message here.
-            let reason = (try? decoder.decode(ServerErrorBody.self, from: data))?.reason
+            let reason = (try? Wire.decoder.decode(ServerErrorBody.self, from: data))?.reason
                 ?? "The ride service returned \(status)."
             throw RideServiceError.rejected(status: status, reason: reason)
         }
-        return try decoder.decode(T.self, from: data)
+        return try Wire.decoder.decode(T.self, from: data)
     }
 }
 
@@ -259,7 +281,8 @@ struct HTTPRideService: RideService {
 struct StubRideService: RideService {
     var availability = ServerAvailability(nearby: 3, free: 3, nearestMetres: 115)
     var driver = ServerDriver(id: "d-003", name: "Tomás Herrera",
-                              vehicle: "Honda Accord", plate: "6QMN503", rating: 4.7)
+                              vehicle: "Honda Accord", plate: "6QMN503", rating: 4.7,
+                              location: ServerCoordinate(latitude: 37.3301, longitude: -121.9012))
     var failure: RideServiceError?
 
     func availability(near pickup: CLLocationCoordinate2D, vehicleClass: String) async throws -> ServerAvailability {
@@ -275,6 +298,15 @@ struct StubRideService: RideService {
     func createRide(_ request: CreateRide) async throws -> RideView {
         if let failure { throw failure }
         return view(state: .matched, request: request)
+    }
+
+    func ride(id: String) async throws -> RideView {
+        if let failure { throw failure }
+        return RideView(
+            ride: ServerRide(id: id, state: .matched, driverID: driver.id,
+                             fareCents: 1370, pickupName: "Diridon", dropoffName: "SJC"),
+            driver: driver
+        )
     }
 
     func send(event: String, rideID: String) async throws -> RideView {
@@ -300,5 +332,26 @@ struct StubRideService: RideService {
                              dropoffName: request.dropoffName),
             driver: driver
         )
+    }
+}
+
+/// The wire format, in one place.
+///
+/// ISO-8601 both ways, matching the server. A date sent as a bare number — the
+/// default — decodes on the other side as a moment in 2001, and nothing warns
+/// you: the request succeeds and the ride is scheduled for twenty-five years
+/// ago. Having one encoder here rather than one per call site is also what
+/// lets a test assert on the bytes that actually go out.
+enum Wire {
+    static var encoder: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+
+    static var decoder: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
     }
 }

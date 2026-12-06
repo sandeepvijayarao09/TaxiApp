@@ -34,4 +34,23 @@ public struct Coordinate: Codable, Hashable, Sendable {
             + cos(lat1) * cos(lat2) * sin(deltaLon / 2) * sin(deltaLon / 2)
         return earthRadius * 2 * atan2(sqrt(a), sqrt(1 - a))
     }
+
+    /// This point moved `metres` of the way towards `target`, stopping there
+    /// rather than overshooting.
+    ///
+    /// Straight-line interpolation, so a car crosses blocks and occasionally a
+    /// river. Following the road would mean a routing call per car per tick,
+    /// and the thing being demonstrated — the rider watching a car close the
+    /// gap — looks the same either way. The dishonesty is in the README.
+    public func moved(towards target: Coordinate, metres: Double) -> Coordinate {
+        let total = distance(to: target)
+        guard total > 0, metres > 0 else { return self }
+        guard metres < total else { return target }
+
+        let fraction = metres / total
+        return Coordinate(
+            latitude: latitude + (target.latitude - latitude) * fraction,
+            longitude: longitude + (target.longitude - longitude) * fraction
+        )
+    }
 }

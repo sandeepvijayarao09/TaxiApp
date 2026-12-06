@@ -40,6 +40,26 @@ do {
     let signer = Signer.fromEnvironment(logger: app.logger)
     try routes(app, store: store, accounts: accounts, signer: signer)
 
+    // The dispatcher loop. One second is far more often than a real fleet
+    // needs re-matching, and exactly often enough that a car visibly moves on
+    // the rider's map.
+    //
+    // A loop rather than a cron or a queue because the whole server is one
+    // process holding its state in memory; the moment that stops being true
+    // this becomes a job that several instances must not run at once.
+    let tickInterval = 1.0
+    let ticker = Task {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(tickInterval))
+            if Task.isCancelled { return }
+            let matched = await store.tick(elapsed: tickInterval)
+            if matched > 0 {
+                app.logger.info("dispatcher matched \(matched) waiting ride(s)")
+            }
+        }
+    }
+    defer { ticker.cancel() }
+
     try await app.execute()
 } catch {
     app.logger.report(error: error)

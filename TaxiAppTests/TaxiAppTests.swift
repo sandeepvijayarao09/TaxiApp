@@ -176,7 +176,9 @@ struct BookingTests {
         booking.selected = RideOption.all(for: .sample).first
         booking.serverRideID = "r-1"
         booking.serverDriver = ServerDriver(id: "d-003", name: "T", vehicle: "V",
-                                            plate: "P", rating: 4.7)
+                                            plate: "P", rating: 4.7,
+                                            location: ServerCoordinate(latitude: 37.33,
+                                                                       longitude: -121.90))
         booking.serverState = .inProgress
 
         booking.reset()

@@ -28,6 +28,7 @@ struct DriverComingPage: View {
         .navigationTitle("Driver on the way")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden()
+        .task { await followTheCar() }
     }
 
     @ViewBuilder
@@ -39,8 +40,23 @@ struct DriverComingPage: View {
                 if !trip.shape.isEmpty {
                     MapPolyline(coordinates: trip.shape).stroke(.blue, lineWidth: 5)
                 }
+                // The car. Its position comes from the server, which walks it
+                // towards the pickup on every dispatcher tick.
+                if let driver = booking.serverDriver {
+                    Annotation(driver.vehicle, coordinate: driver.location.clLocation) {
+                        Image(systemName: "car.fill")
+                            .font(.caption)
+                            .foregroundStyle(.white)
+                            .padding(7)
+                            .background(Circle().fill(.black))
+                            .overlay(Circle().strokeBorder(.white, lineWidth: 2))
+                    }
+                }
             }
             .frame(height: 260)
+            // Without this the marker jumps between poll results; with it the
+            // car slides, which is what two seconds of interpolation buys.
+            .animation(.linear(duration: 2), value: booking.serverDriver?.location)
         } else {
             Color(.systemGray5).frame(height: 260)
         }
@@ -141,6 +157,23 @@ struct DriverComingPage: View {
         .padding()
     }
 
+    /// Re-reads the ride every couple of seconds so the car moves.
+    ///
+    /// Polling, because this server pushes nothing. A real one holds a
+    /// WebSocket open and sends a position when it changes, which is both
+    /// cheaper and faster; this is the version you build before you have one,
+    /// and it is honest about costing a request per rider per two seconds.
+    private func followTheCar() async {
+        guard let rideID = booking.serverRideID else { return }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(2))
+            if Task.isCancelled { return }
+            guard let view = try? await service.ride(id: rideID) else { continue }
+            booking.serverDriver = view.driver
+            booking.serverState = view.ride.state
+        }
+    }
+
     /// Posts the two events the server needs to move `matched` to `inProgress`.
     ///
     /// Two calls rather than one because they are two different facts: the car
@@ -208,7 +241,9 @@ struct DriverComingPage: View {
     booking.selected = RideOption.all(for: .sample)[1]
     booking.serverRideID = "stub-ride"
     booking.serverDriver = ServerDriver(id: "d-003", name: "Tomás Herrera",
-                                        vehicle: "Honda Accord", plate: "6QMN503", rating: 4.7)
+                                        vehicle: "Honda Accord", plate: "6QMN503", rating: 4.7,
+                                        location: ServerCoordinate(latitude: 37.3301,
+                                                                   longitude: -121.9012))
     return NavigationStack { DriverComingPage(path: $path, service: StubRideService()) }
         .environment(booking)
 }

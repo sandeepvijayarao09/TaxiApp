@@ -19,11 +19,22 @@ Home ──▶ Search ──▶ Results ──▶ Confirmation ──▶ Finding
                                    Ride ◀── Driver on the way
 ```
 
-Type a destination and the app geocodes it, asks for a driving route, prices
-three ride types against that route's real distance and duration, and draws the
-route on the map. Pick one and the server creates the ride, matches the nearest
-free car of that class, and tracks it through to drop-off. The ride screen shows
-the next turn, which is a genuine instruction from the route.
+Tap **Use my location** and the app takes a fix and names the place it is
+standing in. Type a destination and suggestions appear as you type; pick one,
+and the app geocodes it, asks for a driving route, prices three ride types
+against that route's real distance and duration, and draws the route on the
+map. Pick a ride and the server creates it, matches the nearest free car of
+that class, and tracks it through to drop-off. While the car is on its way the
+map shows it closing on the pickup — that position comes from the server, not
+from an animation on the phone. The ride screen shows the next turn, which is a
+genuine instruction from the route.
+
+A ride can also be booked for later. The server holds it, unmatched, until its
+time comes, and the app says so rather than claiming no cars are free — which
+is what it used to say, because a ride with no driver has two quite different
+meanings and the app only knew one. If every car really is busy, the ride joins
+the queue and the app waits for the dispatcher instead of offering a Try again
+that would book a second one.
 
 ## What is real and what is not
 
@@ -33,11 +44,14 @@ for the two halves.
 | Real | Simulated |
 |---|---|
 | Geocoding (`MKLocalSearch`) | The fleet: seven cars around San Jose |
-| Route distance and duration (`MKDirections`) | Driver positions, which never move |
-| Route geometry, drawn on the map | Minutes-until-pickup, fixed per ride class |
-| Turn-by-turn instructions (`MKRoute.steps`) | Driver names, plates and ratings |
-| Ride state transitions, server-side | Ride progress, on a timer rather than GPS |
-| Driver matching by distance | Payment: the picker chooses a label and charges nothing |
+| Address autocomplete (`MKLocalSearchCompleter`) | Where those cars start |
+| The rider's own position (`CLLocationUpdate.liveUpdates`) | How a car moves: straight at the pickup, ten times too fast |
+| Route distance and duration (`MKDirections`) | Minutes-until-pickup, fixed per ride class |
+| Route geometry, drawn on the map | Driver names, plates and ratings |
+| Turn-by-turn instructions (`MKRoute.steps`) | Ride progress, on a timer rather than GPS |
+| Ride state transitions, server-side | Payment: the picker chooses a label and charges nothing |
+| Driver matching by distance, re-run every second | |
+| Scheduled rides, held server-side until due | |
 | Accounts, bcrypt passwords, signed tokens | |
 | Server-side pricing, signed so it cannot be edited | |
 
@@ -52,6 +66,9 @@ TaxiApp/                 SwiftUI client, iOS 26+
   Models.swift           Trip, RideKind, Fare, RideOption — no SwiftUI, no MapKit
   TripPlanner.swift      The only file that imports MapKit
   RideService.swift      The only file that talks to the server
+  LocationProvider.swift Where the rider is, once, on request
+  DestinationSearch.swift Suggestions as you type
+  Keychain.swift         Where the session token lives
   Booking.swift          One @Observable object; the screens share it
   …Page.swift            Seven screens
 
@@ -60,7 +77,8 @@ TaxiServer/              Vapor package
     RideState.swift      The state machine
     Dispatcher.swift     Nearest free car of the right class
     Geo.swift            Haversine
-  Sources/TaxiServer/    Routes, DTOs, and an actor holding state
+  Sources/TaxiServer/    Routes, DTOs, auth, and an actor holding state
+    Store.swift          The state, and the dispatcher tick
   Scripts/smoke.sh       Drives a whole ride over HTTP
 ```
 
@@ -86,6 +104,37 @@ Completing a ride nobody started is not a bug waiting to be caught in review —
 it cannot be expressed. The HTTP layer turns the throw into a `409` with a
 readable reason, rather than a `500` or, worse, a silent success.
 
+### The dispatcher ticks
+
+Matching used to happen in exactly one place — the moment a ride was created —
+and that was the project's worst bug. A ride created when every car was busy
+stayed `requested` for ever, because releasing a car did not make anything look
+at the riders who were waiting for one.
+
+`Store.tick` now runs once a second and does two things:
+
+```swift
+let waiting = rides.values
+    .filter { $0.state == .requested && $0.isDue(at: now) }
+    .sorted { $0.requestedAt < $1.requestedAt }   // oldest first
+for ride in waiting { _ = try? match(ride.id, now: now) }
+driveAssignedCars(elapsed: elapsed)
+```
+
+Oldest first, because without an ordering whoever the dictionary happens to
+yield first wins and a rider can be skipped indefinitely. `isDue` is what makes
+booking ahead work: a ride scheduled for later is stored and simply never
+appears in `waiting` until its time.
+
+`driveAssignedCars` walks every `matched` car towards its pickup. That is why
+the car moves on the rider's map, and it is a lie in exactly one number: 110
+m/s, ten times a real car in traffic, so a demo finishes while someone is still
+watching it.
+
+One loop in one process, because the whole server holds its state in memory.
+The moment that stops being true, this becomes a job that several instances
+must not run at once.
+
 ## The API
 
 The server listens on `8099`. State is held in an actor, in memory, so a restart
@@ -104,7 +153,7 @@ each handler, so a new endpoint cannot forget it.
 | `GET /v1/drivers` | token | the whole fleet |
 | `GET /v1/drivers/nearby?lat=&lon=&class=` | token | counts and the nearest car |
 | `POST /v1/quotes` | token | prices a journey and signs the price |
-| `POST /v1/rides` | token | redeems a quote, creates and matches |
+| `POST /v1/rides` | token | redeems a quote, creates and matches; `scheduledFor` holds it |
 | `GET /v1/rides` | token | your rides, not everyone's |
 | `GET /v1/rides/:id` | token | the ride and its assigned driver |
 | `POST /v1/rides/:id/events` | token | `matched` · `arrived` · `started` · `completed` · `cancelled` |
@@ -152,13 +201,13 @@ and pricing still work; the booking stops at "couldn't reach dispatch".
 ## Tests
 
 ```bash
-cd TaxiServer && swift test          # 29 tests, ~2 ms
-cd TaxiServer && ./Scripts/smoke.sh  # 28 checks against a running server
+cd TaxiServer && swift test          # 36 tests, ~2 ms
+cd TaxiServer && ./Scripts/smoke.sh  # 32 checks against a running server
 xcodebuild test -project TaxiApp.xcodeproj -scheme TaxiApp \
   -destination "platform=iOS Simulator,id=$DEVICE" -only-testing:TaxiAppTests
 ```
 
-Forty-six unit tests, all of them under a tenth of a second in total, because
+Fifty-four unit tests, all of them under a tenth of a second in total, because
 none of them need a simulator or a socket. The two template UI tests take 38 seconds
 between them and are excluded from CI for that reason.
 
@@ -181,6 +230,15 @@ The rest is the security surface, which is only ever true end to end:
   403 would confirm the id exists, which is how someone walks a list of other
   people's rides.
 - The booked ride carries the quoted fare, not a number the client chose.
+
+And the dispatcher, which only exists over time and so cannot be unit-tested
+end to end:
+
+- The assigned car is measurably closer to the pickup three seconds later.
+- A ride booked for an hour from now comes back `requested`, with no driver,
+  and is still `requested` after the dispatcher has ticked past it twice.
+- A pickup time already in the past is treated as now, not as an error: a slow
+  network must not become something the rider cannot act on.
 
 It runs identically on a laptop and in CI, so a red build is reproducible with
 one command instead of a log and a guess.
@@ -212,16 +270,24 @@ goes green over failing tests.
 
 ## Deliberately not done
 
-- **A ride nobody can serve waits forever.** Matching runs in exactly one
-  place, `Store.createRide`. A ride created when no car is free is stored as
-  `requested` and nothing ever looks at it again — releasing a car on cancel or
-  completion does not re-run the dispatcher. The app handles its own half of
-  this, showing a "no cars" screen with a Try again button, but each tap creates
-  another abandoned ride. Measured against a live server: with the three
-  `single` cars busy, five taps leave five `requested` rides, and all five are
-  still `requested` after a car frees up. The fix is a queue the dispatcher
-  drains whenever a car becomes available, which is where the genuinely hard
-  problems in dispatch start.
+- **The waiting list is a linear scan, once a second.** A ride that finds no
+  car is now picked up by `Store.tick` as soon as one frees, which is the fix
+  for what used to be the worst bug here. What it is not is a dispatcher: it
+  walks every ride in the dictionary on every tick, so the cost is rides times
+  ticks, and at any real fleet size that is the wrong shape. A real one indexes
+  waiting rides by area and wakes on a car becoming free rather than on a
+  clock.
+- **The rider's phone polls, because the server pushes nothing.** The car's
+  position is re-read every two seconds while the driver is on the way: one
+  request per rider per two seconds, and up to two seconds of staleness in
+  what the map shows. The answer is a WebSocket, which the server does not
+  have.
+- **A waiting rider is told to wait, and nothing more.** No position in the
+  queue, no estimate, and no notification: the app has to be open and on that
+  screen. Push notifications are the answer and there is no APNs here.
+- **Nobody offers the ride to a driver.** `tick` assigns a car; it does not ask
+  one. Accept, decline, timeout and re-offer are where dispatch gets genuinely
+  hard, and none of that is here.
 - **No persistence.** Rides live in memory. Swapping in Postgres is a change to
   `Store.swift` and nothing else, because nothing outside it touches the data.
 - **Accounts are in memory, like everything else.** A restart forgets every

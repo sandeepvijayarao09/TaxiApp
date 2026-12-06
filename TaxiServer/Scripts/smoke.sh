@@ -197,6 +197,27 @@ pass "ride created and matched to $DRIVER"
 [ "$(jq -r .ride.accountID <<<"$RIDE")" = "$ACCOUNT" ] || fail "the ride is owned by someone else"
 pass "the ride carries the quoted fare and this account"
 
+# ------------------------------------------------------ the car comes to you
+# The dispatcher ticks once a second and walks every matched car towards its
+# pickup. Two reads a few seconds apart must show it closer than it was.
+#
+# Squared degrees, not metres: the direction of the change is the whole claim,
+# and comparing two numbers in jq beats reimplementing haversine in bash.
+
+gap_to_pickup() {
+  curl -fsS "${AUTH[@]}" "$BASE/v1/rides/$ID" | jq '
+    (.driver.location.latitude  - 37.3297) as $dlat
+    | (.driver.location.longitude + 121.9024) as $dlon
+    | ($dlat * $dlat) + ($dlon * $dlon)'
+}
+
+BEFORE=$(gap_to_pickup)
+sleep 3
+AFTER=$(gap_to_pickup)
+[ "$(jq -n --argjson a "$AFTER" --argjson b "$BEFORE" '$a < $b')" = "true" ] \
+  || fail "the assigned car did not move closer to the pickup ($BEFORE -> $AFTER)"
+pass "the assigned car moves towards the pickup"
+
 # --------------------------------------------- the illegal transition is 409
 
 CODE=$(curl -s -o /tmp/illegal.json -w '%{http_code}' -X POST "$BASE/v1/rides/$ID/events" \
@@ -258,6 +279,45 @@ pass "history is matched,arrived,started,completed"
 FREE=$(curl -fsS "${AUTH[@]}" "$BASE/v1/drivers" | jq -r --arg d "$DRIVER" '.[] | select(.id==$d) | .isAvailable')
 [ "$FREE" = "true" ] || fail "$DRIVER was not released after the ride"
 pass "$DRIVER is available again"
+
+# ------------------------------------------------------------ booking ahead
+# A ride for later is stored and left alone. It must not take a car now, and
+# the dispatcher must keep leaving it alone every time it ticks.
+
+LATER=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+     || date -u -v+1H +%Y-%m-%dT%H:%M:%SZ)
+
+SCHEDULED=$(curl -fsS -X POST "$BASE/v1/rides" "${AUTH[@]}" -H 'content-type: application/json' \
+  --data-raw "{
+  \"pickup\":{\"latitude\":37.3297,\"longitude\":-121.9024},
+  \"dropoff\":{\"latitude\":37.3639,\"longitude\":-121.9289},
+  \"pickupName\":\"San Jose Diridon Station\",\"dropoffName\":\"SJC Airport\",
+  \"quote\":\"$QUOTE\",\"scheduledFor\":\"$LATER\"}")
+
+SID=$(jq -r .ride.id <<<"$SCHEDULED")
+[ "$(jq -r .ride.state <<<"$SCHEDULED")" = "requested" ] || fail "a ride for later was matched at once"
+[ "$(jq -r '.driver // "null"' <<<"$SCHEDULED")" = "null" ] || fail "a ride for later was given a car"
+pass "a ride booked for later is held, not dispatched"
+
+sleep 2
+[ "$(curl -fsS "${AUTH[@]}" "$BASE/v1/rides/$SID" | jq -r .ride.state)" = "requested" ] \
+  || fail "the dispatcher matched a ride that is not due yet"
+pass "the dispatcher leaves it alone while it is not due"
+
+curl -fsS -o /dev/null -X POST "$BASE/v1/rides/$SID/cancel" "${AUTH[@]}"
+
+# A time that has already passed is a booking for now, not an error: a slow
+# network must not turn into something the rider cannot act on.
+PAST=$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+    || date -u -v-1H +%Y-%m-%dT%H:%M:%SZ)
+STATE=$(curl -fsS -X POST "$BASE/v1/rides" "${AUTH[@]}" -H 'content-type: application/json' \
+  --data-raw "{
+  \"pickup\":{\"latitude\":37.3297,\"longitude\":-121.9024},
+  \"dropoff\":{\"latitude\":37.3639,\"longitude\":-121.9289},
+  \"pickupName\":\"A\",\"dropoffName\":\"B\",
+  \"quote\":\"$QUOTE\",\"scheduledFor\":\"$PAST\"}" | jq -r .ride.state)
+[ "$STATE" = "matched" ] || fail "a pickup time in the past left the ride $STATE, expected matched"
+pass "a pickup time in the past is treated as now"
 
 echo
 echo "all API checks passed"

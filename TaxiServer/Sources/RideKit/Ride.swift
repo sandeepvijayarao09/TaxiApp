@@ -24,6 +24,18 @@ public struct Ride: Codable, Sendable, Identifiable {
     public let riders: Int
     public let fareCents: Int
     public let requestedAt: Date
+    /// When the rider wants collecting, if they booked ahead.
+    ///
+    /// `nil` means now. A ride with a future date is stored `requested` and
+    /// deliberately left unmatched: holding a car for an hour so one rider can
+    /// book ahead is how a fleet runs out of cars.
+    public let scheduledFor: Date?
+
+    /// Whether dispatch should be looking for a car for this ride yet.
+    public func isDue(at now: Date = Date()) -> Bool {
+        guard let scheduledFor else { return true }
+        return scheduledFor <= now
+    }
 
     public private(set) var state: RideState
     public private(set) var driverID: String?
@@ -47,7 +59,8 @@ public struct Ride: Codable, Sendable, Identifiable {
         vehicleClass: VehicleClass,
         riders: Int,
         fareCents: Int,
-        requestedAt: Date = Date()
+        requestedAt: Date = Date(),
+        scheduledFor: Date? = nil
     ) {
         self.id = id
         self.accountID = accountID
@@ -59,6 +72,7 @@ public struct Ride: Codable, Sendable, Identifiable {
         self.riders = riders
         self.fareCents = fareCents
         self.requestedAt = requestedAt
+        self.scheduledFor = scheduledFor
         self.state = .requested
         self.driverID = nil
         self.history = []

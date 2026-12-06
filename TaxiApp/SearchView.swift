@@ -14,6 +14,12 @@ struct SearchView: View {
     @Environment(Booking.self) private var booking
     @Binding var path: [Route]
 
+    @State private var search = DestinationSearch()
+    @State private var location = LocationProvider()
+    @FocusState private var focused: Field?
+
+    private enum Field { case start, destination }
+
     var body: some View {
         @Bindable var booking = booking
 
@@ -40,12 +46,20 @@ struct SearchView: View {
                 DatePicker("Pickup time", selection: $booking.pickupTime, in: Date()...)
             }
 
-            field("Start", text: $booking.start)
-            field("Where to?", text: $booking.destination)
+            field("Start", text: $booking.start, field: .start)
+            useMyLocation
+            field("Where to?", text: $booking.destination, field: .destination)
 
-            Spacer()
+            // Suggestions replace the spacer rather than pushing the button
+            // off-screen, so the layout does not jump as the rider types.
+            if focused == .destination && !search.suggestions.isEmpty {
+                suggestionList
+            } else {
+                Spacer()
+            }
 
             Button {
+                search.clear()
                 path.append(.results)
             } label: {
                 Text("Find rides")
@@ -59,15 +73,102 @@ struct SearchView: View {
         }
         .padding()
         .navigationTitle("Plan your ride")
+        .onChange(of: booking.destination) { _, new in
+            search.update(query: new)
+        }
     }
 
-    private func field(_ placeholder: String, text: Binding<String>) -> some View {
-        TextField(placeholder, text: text)
-            .textInputAutocapitalization(.words)
-            .autocorrectionDisabled()
-            .padding()
-            .background(Color(.systemGray6))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+    // MARK: Pickup
+
+    private var useMyLocation: some View {
+        HStack(spacing: 8) {
+            Button {
+                Task {
+                    if let found = await location.current() {
+                        booking.start = found.name
+                    }
+                }
+            } label: {
+                if location.status == .locating {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Label("Use my location", systemImage: "location.fill")
+                }
+            }
+            .buttonStyle(.borderless)
+            .font(.subheadline)
+            .disabled(location.status == .locating)
+
+            Spacer()
+        }
+        .overlay(alignment: .bottomLeading) {
+            if case .failed(let why) = location.status {
+                Text(why)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .offset(y: 16)
+            }
+        }
+    }
+
+    // MARK: Destination
+
+    private var suggestionList: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(search.suggestions) { suggestion in
+                    Button {
+                        booking.destination = suggestion.searchText
+                        search.clear()
+                        focused = nil
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "mappin.circle.fill")
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(suggestion.title)
+                                    .foregroundStyle(.primary)
+                                if !suggestion.subtitle.isEmpty {
+                                    Text(suggestion.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 10)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider()
+                }
+            }
+        }
+        .frame(maxHeight: 260)
+    }
+
+    private func field(_ placeholder: String, text: Binding<String>, field: Field) -> some View {
+        HStack {
+            TextField(placeholder, text: text)
+                .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
+                .focused($focused, equals: field)
+
+            if !text.wrappedValue.isEmpty {
+                Button {
+                    text.wrappedValue = ""
+                    if field == .destination { search.clear() }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding()
+        .background(Color(.systemGray6))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }
 

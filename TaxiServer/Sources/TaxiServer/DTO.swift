@@ -69,6 +69,12 @@ struct CreateRideRequest: Content {
     let pickupName: String
     let dropoffName: String
     let quote: String
+    /// When the rider wants collecting. Absent or null means now.
+    ///
+    /// Not inside the quote: booking ahead does not change the price here, and
+    /// putting it in the signature would mean re-quoting every time the rider
+    /// nudged the time picker.
+    let scheduledFor: Date?
 }
 
 /// `POST /v1/rides/:id/events`

@@ -145,6 +145,10 @@ func routes(_ app: Application, store: Store, accounts: Accounts, signer: Signer
             throw Abort(.unauthorized, reason: "that quote was issued to someone else")
         }
 
+        // A booking for the past is a booking for now. Rejecting it would
+        // turn a slow network into an error the rider cannot act on.
+        let scheduledFor = body.scheduledFor.flatMap { $0 > Date() ? $0 : nil }
+
         let ride = Ride(
             accountID: accountID,
             pickup: body.pickup,
@@ -153,7 +157,8 @@ func routes(_ app: Application, store: Store, accounts: Accounts, signer: Signer
             dropoffName: body.dropoffName,
             vehicleClass: claims.vehicleClass,
             riders: claims.riders,
-            fareCents: claims.fareCents
+            fareCents: claims.fareCents,
+            scheduledFor: scheduledFor
         )
         let created = try await store.createRide(ride)
         return await view(of: created, store: store)
