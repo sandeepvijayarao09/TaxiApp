@@ -13,10 +13,16 @@
 import Foundation
 import SwiftUI
 
+/// What the rider says they will pay with.
+///
+/// A label and nothing more: no payment is taken anywhere in this project, and
+/// the server never sees this choice. Cash used to be here and is gone, because
+/// cash is not a thing an app can offer and then do nothing about — it is a
+/// handover between two people, with a fare to agree, change to find and a
+/// driver who has to accept it, none of which exists here.
 enum PaymentMethod: String, CaseIterable, Identifiable {
     case card = "Card"
     case applePay = "Apple Pay"
-    case cash = "Cash"
 
     var id: String { rawValue }
 }
