@@ -142,6 +142,56 @@ jobs:
       - name: Ensure xcbeautify
         run: command -v xcbeautify || brew install xcbeautify
 
+      # Step timings said this job is one command: `Build and test` was 350s
+      # and 570s of two runs that took 374s and 599s. Checkout, the toolchain
+      # dump and the simulator search are 24s between them, so there is nothing
+      # to win anywhere else in the job.
+      #
+      # Inside DerivedData, a clean build leaves 179MB, and only some of it is
+      # worth keeping between runs:
+      #
+      #   SDKExplicitPrecompiledModules  64MB  the SDK's modules, precompiled.
+      #                                        Decided by the SDK and the
+      #                                        compiler flags, never by our
+      #                                        source — so it cannot go stale
+      #                                        against a commit. Cache it.
+      #   ModuleCache.noindex            16MB  same argument. Cache it.
+      #   Build                          28MB  our compiled code. NOT cached,
+      #                                        deliberately: `actions/checkout`
+      #                                        writes every file with a fresh
+      #                                        mtime, so Swift's incremental
+      #                                        build treats the lot as changed
+      #                                        and rebuilds anyway. Caching it
+      #                                        would buy nothing and risk a
+      #                                        build that quietly used stale
+      #                                        objects.
+      #   Index.noindex                  26MB  the index store, which exists so
+      #                                        Xcode can jump to a definition.
+      #                                        Nobody opens Xcode on a runner.
+      #                                        Turned off below, not cached.
+      #   Logs                           44MB  write-only. Neither.
+      #
+      # So: cache the part that is a pure function of the toolchain, and leave
+      # the part that is a function of the commit to be rebuilt.
+      - name: Fingerprint the toolchain
+        id: tc
+        run: |
+          echo "key=$(xcodebuild -version | md5 -q)-$(xcrun --sdk iphonesimulator --show-sdk-version)" \
+            >> "$GITHUB_OUTPUT"
+
+      # Exact key, no restore-keys ladder. A near-miss here means a different
+      # Xcode or SDK, and modules precompiled by another compiler are exactly
+      # what you do not want restored. One cold build after an image bump is
+      # the correct price.
+      - name: Cache the SDK's precompiled modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            dd/SDKExplicitPrecompiledModules
+            dd/ModuleCache.noindex
+            dd/SDKStatCaches.noindex
+          key: xcmodules-${{ steps.tc.outputs.key }}
+
       - name: Build and test
         run: |
           set -o pipefail
@@ -151,7 +201,9 @@ jobs:
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -only-testing:TaxiAppTests \
             -resultBundlePath TestResults.xcresult \
+            -derivedDataPath dd \
             CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             | xcbeautify --renderer github-actions
 
       # The .xcresult holds the failure messages, the logs and any attachments.
@@ -195,7 +247,12 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/TaxiApp.xcarchive" \
             CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             | xcbeautify --renderer github-actions
+        # No module cache here. This job builds Release for a generic device,
+        # so it shares nothing with the simulator Debug modules the app job
+        # caches, and at a 54s median there is not enough time in it to be
+        # worth a second cache entry.
 
       # A crash report is a list of addresses until it meets the dSYM for the
       # exact binary that produced it — matched by UUID, not by version number
