@@ -17,3 +17,6 @@ Packages/
 
 # macOS
 .DS_Store
+
+# xcodebuild -derivedDataPath in CI writes here
+dd/
