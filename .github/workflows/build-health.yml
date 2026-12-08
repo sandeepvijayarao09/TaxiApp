@@ -52,6 +52,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
+    # `types: [completed]` means completed, not passed. It fires on a failed
+    # CI run, a cancelled one, and one superseded by `concurrency` — so a
+    # push that supersedes its predecessor refreshes the dashboard twice,
+    # and a CI failure refreshes it off a run that produced nothing.
+    #
+    # The `event_name !=` half is load-bearing. On a schedule or a manual
+    # dispatch there is no `workflow_run` in the event payload, so
+    # `github.event.workflow_run.conclusion` is not set and a bare equality
+    # check would be false forever — the daily refresh and the manual button
+    # would both silently stop working.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'success'
+
     steps:
       - uses: actions/checkout@v4
 
