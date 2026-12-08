@@ -1,0 +1,132 @@
+# An experiment, not a pipeline. It exists to answer one question with a number
+# that survives being questioned: how much does caching the SDK's precompiled
+# modules actually take off `Build and test`?
+#
+# It exists because the first answer was wrong. One warm run came back at 204s
+# against a 467s cold run, that got reported as "56% faster", and the next two
+# warm runs were 350s and 437s. The App job's own comment in ci.yml had already
+# recorded the problem — "Build and test was 350s and 570s of two runs" — so the
+# run-to-run spread was known to be larger than the effect before anyone
+# measured the effect. One sample per arm could not have answered this.
+#
+# Design, and why each part is the way it is:
+#
+#   Same commit, both arms.   The only difference between a warm job and a cold
+#                             one is whether the cache step runs. Nothing else
+#                             in the matrix varies.
+#
+#   Matched pairs, not blocks. `include` fixes the order warm-1, cold-1,
+#                             warm-2, cold-2, ... and `max-parallel: 2` runs
+#                             each pair at the same time. If GitHub's macOS
+#                             fleet is slow for ten minutes, it is slow for
+#                             both members of a pair, and the within-pair
+#                             difference still means something. Run all five
+#                             warm jobs first and any drift over the hour
+#                             becomes the result.
+#
+#   fail-fast: false          A runner-acquisition failure — which happened on
+#                             main today — must not delete the other nine
+#                             samples.
+#
+#   Cold is a skipped step,   Not a cleared cache. Skipping `actions/cache`
+#   not a cleared cache.      means no restore and no save, so a cold job
+#                             cannot evict the entry the warm jobs depend on.
+#                             All five warm jobs read the same main-scope
+#                             entry and none of them writes.
+#
+# This workflow is not part of CI and nothing depends on it. Run it, read the
+# numbers, and it can be deleted.
+
+name: Cache experiment
+
+# Triggered by pushing this branch, not by workflow_dispatch. Two reasons:
+# `workflow_dispatch` is only offered for workflows that already exist on the
+# default branch, and a throwaway experiment has no business on main. CI runs
+# on `push: branches: [main]` and on pull requests, so pushing this branch
+# without opening a PR starts this workflow and nothing else — which also
+# means ten macOS jobs are not competing with a CI run for the same fleet.
+on:
+  push:
+    branches: [measure-module-cache]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: ${{ matrix.arm }}-${{ matrix.rep }}
+    runs-on: xcode-27
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { arm: warm, rep: 1 }
+          - { arm: cold, rep: 1 }
+          - { arm: warm, rep: 2 }
+          - { arm: cold, rep: 2 }
+          - { arm: warm, rep: 3 }
+          - { arm: cold, rep: 3 }
+          - { arm: warm, rep: 4 }
+          - { arm: cold, rep: 4 }
+          - { arm: warm, rep: 5 }
+          - { arm: cold, rep: 5 }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick a simulator
+        id: sim
+        run: |
+          SIM=$(xcrun simctl list devices available --json | jq -c '
+            [ .devices | to_entries[]
+              | select(.key | test("SimRuntime\\.iOS-"))
+              | (.key | capture("iOS-(?<maj>[0-9]+)-(?<min>[0-9]+)")) as $r
+              | ((($r.maj | tonumber) * 1000) + ($r.min | tonumber)) as $v
+              | .value[]
+              | select(.isAvailable and (.name | startswith("iPhone")))
+              | { udid, name, os: ($r.maj + "." + $r.min), v: $v } ]
+            | sort_by(.v) | last // empty')
+          [ -n "$SIM" ] || { echo "::error::no iPhone simulator"; exit 1; }
+          echo "udid=$(jq -r .udid <<<"$SIM")" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure xcbeautify
+        run: command -v xcbeautify || brew install xcbeautify
+
+      - name: Fingerprint the toolchain
+        id: tc
+        run: |
+          echo "key=$(xcodebuild -version | md5 -q)-$(xcrun --sdk iphonesimulator --show-sdk-version)" \
+            >> "$GITHUB_OUTPUT"
+
+      # The one line that differs between the arms.
+      - name: Cache the SDK's precompiled modules
+        if: matrix.arm == 'warm'
+        uses: actions/cache@v4
+        with:
+          path: |
+            dd/SDKExplicitPrecompiledModules
+            dd/ModuleCache.noindex
+            dd/SDKStatCaches.noindex
+          key: xcmodules-${{ steps.tc.outputs.key }}
+
+      # Timed in the job as well as read back from the API afterwards, so the
+      # number does not depend on one source being right.
+      - name: Build and test
+        run: |
+          set -o pipefail
+          start=$(date +%s)
+          xcodebuild test \
+            -project TaxiApp.xcodeproj \
+            -scheme TaxiApp \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -only-testing:TaxiAppTests \
+            -derivedDataPath dd \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            | xcbeautify --renderer github-actions
+          elapsed=$(( $(date +%s) - start ))
+          echo "SAMPLE ${{ matrix.arm }} ${{ matrix.rep }} ${elapsed}s"
+          echo "\`${{ matrix.arm }}-${{ matrix.rep }}\`: **${elapsed}s**" >> "$GITHUB_STEP_SUMMARY"
