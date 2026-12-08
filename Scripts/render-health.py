@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import csv
 import html
+import os
 import statistics
 import sys
 from collections import defaultdict
@@ -335,7 +336,12 @@ def summary_markdown(s: dict, repo: str) -> str:
     dashboard can never disagree — which they would within a week if this were
     a second implementation in awk.
     """
+    # The Pages URL is not always https://<owner>.github.io/<repo>/ — an
+    # account with a custom domain serves it from there instead, and this repo
+    # does. So CI passes the real one in from the Pages API, and the guess is
+    # only a fallback for running this by hand.
     owner, _, name = repo.partition("/")
+    url = os.environ.get("PAGES_URL") or f"https://{owner}.github.io/{name}/"
     out = [
         "## Build health",
         "",
@@ -352,7 +358,7 @@ def summary_markdown(s: dict, repo: str) -> str:
             f"| {j['job']} | {j['n']} | {secs(j['median'])} | "
             f"{secs(j['worst'])} | {j['bad'] or '—'} |"
         )
-    out += ["", f"[Full dashboard](https://{owner}.github.io/{name}/)"]
+    out += ["", f"[Full dashboard]({url})"]
     return "\n".join(out) + "\n"
 
 

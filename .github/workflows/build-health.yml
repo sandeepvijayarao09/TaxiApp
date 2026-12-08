@@ -69,7 +69,23 @@ jobs:
       # apart, which two implementations would inside a week. (The first
       # version of this did it in awk with -F',' and silently misread every
       # commit whose title contains a comma.)
+      # Ask Pages where it actually serves this site. It is not always
+      # https://<owner>.github.io/<repo>/ — this account has a custom domain,
+      # so the obvious guess points at the wrong host. Non-fatal: if the call
+      # fails the renderer falls back to the guess rather than failing the run
+      # over a link.
+      - name: Ask Pages for its real URL
+        id: pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          url=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url 2>/dev/null || true)
+          echo "resolved: ${url:-<none, will fall back>}"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
       - name: Render the page and summarise
+        env:
+          PAGES_URL: ${{ steps.pages.outputs.url }}
         run: |
           ./Scripts/render-health.py \
             build-health.csv site/index.html "$GITHUB_REPOSITORY" --summary \
