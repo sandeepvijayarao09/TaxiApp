@@ -17,3 +17,7 @@ Packages/
 
 # macOS
 .DS_Store
+
+# Python bytecode — the repo grew a Python script in this change
+__pycache__/
+*.pyc
