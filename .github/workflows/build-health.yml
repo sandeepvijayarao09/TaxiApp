@@ -1,0 +1,104 @@
+# Keeps the build-health dashboard current without anyone remembering to.
+#
+# Three triggers, because a dashboard that only refreshes when you ask it to is
+# a report, not a dashboard:
+#
+#   workflow_run    after CI finishes on main, so the page is never more than
+#                   one build behind.
+#   schedule        a daily floor, so the page is still right on a quiet week
+#                   and so a broken refresh is noticed within a day rather
+#                   than whenever someone next pushes.
+#   workflow_dispatch  the manual button, and `gh workflow run build-health.yml`.
+#                   Every workflow gets this. It is the difference between
+#                   testing a change in one command and testing it with a
+#                   junk commit.
+#
+# The page is published to GitHub Pages. That needs Pages switched on once, at
+# Settings → Pages → Source → GitHub Actions. Until it is, the `deploy` job
+# fails while `build` still succeeds — and the job summary, which needs no
+# setup at all, still carries the numbers.
+
+name: Build health
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  schedule:
+    # 06:17 UTC. Not :00 — GitHub queues a stampede on the hour, and an odd
+    # minute starts sooner. GitHub also pauses cron on a repo with no activity
+    # for 60 days, so a quiet repo stops refreshing silently.
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+# Least privilege, declared per workflow. `actions: read` is what lets the
+# script read the run history; without it `gh run list` 403s.
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+
+# One deploy at a time. cancel-in-progress is deliberately false: cancelling a
+# half-finished Pages deploy can leave the site on a mixed set of files.
+concurrency:
+  group: build-health
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Collect and render
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install jq
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq jq
+
+      - name: Collect the run history
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./Scripts/build-health.sh 100 build-health.csv
+
+      # Renders the page and, with --summary, prints the same numbers as
+      # markdown for the run's own summary page. One implementation, one CSV
+      # parser, one median — so the summary and the dashboard cannot drift
+      # apart, which two implementations would inside a week. (The first
+      # version of this did it in awk with -F',' and silently misread every
+      # commit whose title contains a comma.)
+      - name: Render the page and summarise
+        run: |
+          ./Scripts/render-health.py \
+            build-health.csv site/index.html "$GITHUB_REPOSITORY" --summary \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      # Keep the raw numbers, so a regression in the dashboard itself can be
+      # told apart from a regression in the pipeline it measures.
+      - name: Keep the data
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-health-csv
+          path: build-health.csv
+          retention-days: 30
+
+      - name: Package for Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+
+    steps:
+      - name: Deploy to Pages
+        id: deploy
+        uses: actions/deploy-pages@v4

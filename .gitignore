@@ -18,5 +18,9 @@ Packages/
 # macOS
 .DS_Store
 
-# xcodebuild -derivedDataPath in CI writes here
+# Python bytecode, from Scripts/render-health.py
+__pycache__/
+*.pyc
+
+# xcodebuild -derivedDataPath; CI builds into here so the cache path is stable
 dd/
