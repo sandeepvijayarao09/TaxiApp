@@ -142,56 +142,66 @@ jobs:
       - name: Ensure xcbeautify
         run: command -v xcbeautify || brew install xcbeautify
 
-      # Step timings said this job is one command: `Build and test` was 350s
-      # and 570s of two runs that took 374s and 599s. Checkout, the toolchain
-      # dump and the simulator search are 24s between them, so there is nothing
-      # to win anywhere else in the job.
+      # Step timings said this job is one command: `Build and test` is 95% of
+      # it. Checkout, the toolchain dump and the simulator search are 24s
+      # between them, so there is nothing to win anywhere else in the job.
       #
-      # Inside DerivedData, a clean build leaves 179MB, and only some of it is
-      # worth keeping between runs:
+      # There WAS a cache here. It cached DerivedData's
+      # SDKExplicitPrecompiledModules, ModuleCache.noindex and
+      # SDKStatCaches.noindex on a key fingerprinted from the Xcode version
+      # and the SDK version. The argument for it was that those directories
+      # are a pure function of the toolchain and so cannot go stale against a
+      # commit, which is true, and it was measured at 467s -> 204s, which was
+      # not. It is gone, and this comment is what replaces it.
       #
-      #   SDKExplicitPrecompiledModules  64MB  the SDK's modules, precompiled.
-      #                                        Decided by the SDK and the
-      #                                        compiler flags, never by our
-      #                                        source — so it cannot go stale
-      #                                        against a commit. Cache it.
-      #   ModuleCache.noindex            16MB  same argument. Cache it.
-      #   Build                          28MB  our compiled code. NOT cached,
-      #                                        deliberately: `actions/checkout`
-      #                                        writes every file with a fresh
-      #                                        mtime, so Swift's incremental
-      #                                        build treats the lot as changed
-      #                                        and rebuilds anyway. Caching it
-      #                                        would buy nothing and risk a
-      #                                        build that quietly used stale
-      #                                        objects.
-      #   Index.noindex                  26MB  the index store, which exists so
-      #                                        Xcode can jump to a definition.
-      #                                        Nobody opens Xcode on a runner.
-      #                                        Turned off below, not cached.
-      #   Logs                           44MB  write-only. Neither.
+      # What actually happened, in order, because the order is the point:
       #
-      # So: cache the part that is a pure function of the toolchain, and leave
-      # the part that is a function of the commit to be rebuilt.
-      - name: Fingerprint the toolchain
-        id: tc
-        run: |
-          echo "key=$(xcodebuild -version | md5 -q)-$(xcrun --sdk iphonesimulator --show-sdk-version)" \
-            >> "$GITHUB_OUTPUT"
-
-      # Exact key, no restore-keys ladder. A near-miss here means a different
-      # Xcode or SDK, and modules precompiled by another compiler are exactly
-      # what you do not want restored. One cold build after an image bump is
-      # the correct price.
-      - name: Cache the SDK's precompiled modules
-        uses: actions/cache@v4
-        with:
-          path: |
-            dd/SDKExplicitPrecompiledModules
-            dd/ModuleCache.noindex
-            dd/SDKStatCaches.noindex
-          key: xcmodules-${{ steps.tc.outputs.key }}
-
+      #   1. One warm run came back at 204s against a 467s cold run. Reported
+      #      as "56% faster". One sample per arm.
+      #   2. It did not reproduce. The next warm runs were 350s and 437s, and
+      #      a run with no cache at all was 337s — faster than a warm one.
+      #   3. A matched-pairs experiment settled it: same commit, cache on and
+      #      off, each pair running concurrently so a slow ten minutes on
+      #      GitHub's fleet hit both arms equally. Five pairs, one lost to a
+      #      runner that was never acquired.
+      #
+      #        pair      warm      cold
+      #           1      536s      412s
+      #           2      447s      432s
+      #           3      452s      452s
+      #           4      514s      437s
+      #        median    483s      434s
+      #
+      #      Cold won every pair. Mann-Whitney one-sided p = 0.043. All five
+      #      warm jobs had a confirmed `Cache restored from key` in their own
+      #      job logs, so they were genuinely warm.
+      #
+      # The cache cost about 11%. The likely reason is the same one written
+      # below for why `Build` is not cached: `actions/checkout` and the untar
+      # give every restored file a fresh mtime, Xcode revalidates the modules
+      # against the SDK, declines to trust them, and rebuilds — so the restore
+      # and the validation are paid on top of a full build, not instead of it.
+      # That reasoning was already in this file. It was applied to our own
+      # compiled code and not to the SDK's.
+      #
+      # If anyone wants to cache this again, the bar is a matched-pairs run
+      # with more than five pairs, not a fast build on a good afternoon. The
+      # workflow that did it is on the `measure-module-cache` branch.
+      #
+      # Still deliberately NOT cached, and still for the mtime reason:
+      #
+      #   Build          28MB  our compiled code. `actions/checkout` writes
+      #                        every file with a fresh mtime, so Swift's
+      #                        incremental build treats the lot as changed and
+      #                        rebuilds anyway. Caching it would buy nothing
+      #                        and risk a build that quietly used stale objects.
+      #   Index.noindex  26MB  the index store, so Xcode can jump to a
+      #                        definition. Nobody opens Xcode on a runner.
+      #                        Turned off below. Not measured on its own —
+      #                        it removes work rather than adding a cache, so
+      #                        it is not implicated in the above, but nobody
+      #                        has proved it is worth anything either.
+      #   Logs           44MB  write-only. Neither.
       - name: Build and test
         run: |
           set -o pipefail
