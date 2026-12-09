@@ -7,9 +7,22 @@
 # thing — so the numbers can be regenerated instead of being a screenshot of
 # one afternoon.
 #
-#   ./Scripts/build-health.sh                 # last 40 runs → build-health.csv
-#   ./Scripts/build-health.sh 100 out.csv     # last 100 runs → out.csv
+#   ./Scripts/build-health.sh                      # last 40 CI runs → build-health.csv
+#   ./Scripts/build-health.sh 100 out.csv          # last 100 CI runs → out.csv
 #   ./Scripts/build-health.sh 40 - | column -ts,   # straight to the terminal
+#   ./Scripts/build-health.sh 40 out.csv all.yml   # a different workflow
+#
+# Only one workflow, `ci.yml` by default. The first version of this had no
+# filter at all, and `gh run list` returns every workflow in the repository —
+# which meant the dashboard counted the workflow that builds the dashboard.
+# Those runs take about 40 seconds and essentially never fail, so they pulled
+# the median wall time down and the green rate up. A dashboard that measures
+# its own refreshes is measuring the wrong thing, and it flatters itself while
+# doing it.
+#
+# An allow-list of one, rather than a deny-list of "everything except the
+# dashboard": a deny-list is correct until someone adds a workflow and forgets
+# to update it, and then it is quietly wrong in the same direction.
 #
 # Needs: gh (authenticated), jq.
 
@@ -17,12 +30,13 @@ set -euo pipefail
 
 LIMIT="${1:-40}"
 OUT="${2:-build-health.csv}"
+WORKFLOW="${3:-ci.yml}"
 
 command -v gh >/dev/null || { echo "gh is not installed" >&2; exit 1; }
 command -v jq >/dev/null || { echo "jq is not installed" >&2; exit 1; }
 
 REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
-echo "reading up to $LIMIT runs from $REPO" >&2
+echo "reading up to $LIMIT runs of $WORKFLOW from $REPO" >&2
 
 # Both temp files are named before the trap is set. The other order looks
 # tidier and is wrong: if the second mktemp fails, `set -e` exits, the trap
@@ -34,11 +48,13 @@ trap 'rm -f "$runs" "$rows"' EXIT
 runs=$(mktemp)
 rows=$(mktemp)
 
-gh run list --limit "$LIMIT" \
+# --workflow takes the file name rather than the display `name:`, so renaming
+# the workflow in the YAML does not silently empty this dashboard.
+gh run list --workflow "$WORKFLOW" --limit "$LIMIT" \
   --json databaseId,displayTitle,headSha,conclusion,event,createdAt > "$runs"
 
 count=$(jq length "$runs")
-[ "$count" -gt 0 ] || { echo "no runs found" >&2; exit 1; }
+[ "$count" -gt 0 ] || { echo "no runs found for workflow $WORKFLOW" >&2; exit 1; }
 echo "found $count runs; fetching jobs" >&2
 
 # One call per run. GitHub has no bulk jobs endpoint, so this is the cost.

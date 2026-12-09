@@ -292,7 +292,8 @@ and carries {slow["bad"] if slow else 0} of the
 
 <div class="tiles">
   <div class="tile"><div class="k">Runs</div><div class="v">{s["total"]}</div>
-    <div class="n">All time, every event</div></div>
+    <div class="n">CI only, every event. The dashboard&rsquo;s own runs are
+    not counted &mdash; they take 40s and never fail.</div></div>
   <div class="tile"><div class="k">Green</div><div class="v">{s["rate"]}%</div>
     <div class="n">{s["green"]} of {s["total"]}; the rest failed or were superseded</div></div>
   <div class="tile"><div class="k">Median wall time</div>
@@ -318,7 +319,7 @@ and carries {slow["bad"] if slow else 0} of the
 <tbody>{"".join(tr)}</tbody></table>
 
 <footer>
-Generated {now:%Y-%m-%d %H:%M} UTC from the last {s["total"]} runs of
+Generated {now:%Y-%m-%d %H:%M} UTC from the last {s["total"]} CI runs of
 <a href="https://github.com/{html.escape(repo)}/actions">{html.escape(repo)}</a>.
 Wall time is the longest job in a run, not the sum, because the jobs run in parallel.
 Medians use successful runs only, so a job that exits in 13 seconds on a bad
